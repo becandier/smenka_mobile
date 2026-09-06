@@ -35,5 +35,14 @@ void main() {
 
       expect(template.locationIds, isEmpty);
     });
+
+    test('schedule_ids от нового бэка игнорируется клиентом', () {
+      final template = parse({
+        'schedule_ids': ['schedule-1', 'schedule-2'],
+      }).toDomain();
+
+      expect(template.id, 't1');
+      expect(template.locationIds, isEmpty);
+    });
   });
 }
