@@ -54,4 +54,33 @@ void main() {
     expect(domain.requireSchedule, isTrue);
     expect(domain.items.single.id, 'sched1');
   });
+
+  test('weekly_rules остаётся обратно совместимым additive-полем', () {
+    final json = {
+      'items': [
+        {
+          ...item(),
+          // Сервер уже применил субботнее правило к next_*; старый клиент
+          // использует рассчитанное окно и игнорирует описание правил.
+          'start_time': '09:00',
+          'end_time': '19:00',
+          'next_start_at': '2026-08-22T06:00:00Z',
+          'next_end_at': '2026-08-22T16:00:00Z',
+          'weekly_rules': {
+            '6': {'start_time': '09:00', 'end_time': '19:00'},
+            '7': null,
+          },
+        },
+      ],
+      'total': 1,
+      'require_schedule': true,
+    };
+
+    final domain = MySchedulesDto.fromJson(json).toDomain();
+
+    expect(domain.items.single.startTime, '09:00');
+    expect(domain.items.single.endTime, '19:00');
+    expect(domain.items.single.nextStartAt, DateTime.utc(2026, 8, 22, 6));
+    expect(domain.items.single.nextEndAt, DateTime.utc(2026, 8, 22, 16));
+  });
 }
