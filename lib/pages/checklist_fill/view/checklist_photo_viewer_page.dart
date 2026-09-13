@@ -5,7 +5,8 @@ import 'package:photo_view/photo_view_gallery.dart';
 import 'package:smenka_mobile/core/time/app_time.dart';
 import 'package:smenka_mobile/data/domain/checklist/_checklist.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
-import 'package:smenka_mobile/widgets/_widgets.dart';
+import 'package:smenka_mobile/widgets/purged_photo_tile.dart';
+import 'package:smenka_mobile/widgets/storage_image.dart';
 
 /// Полноэкранный просмотр фото пункта: свайп-галерея с зумом/паном на `photo_view`,
 /// подпись с временем/координатами и (на своей активной смене) удалением.

@@ -20,7 +20,9 @@ import 'package:smenka_mobile/l10n/localization_extension.dart';
 import 'package:smenka_mobile/pages/checklist_fill/cubit/checklist_fill_cubit.dart';
 import 'package:smenka_mobile/pages/checklist_fill/cubit/checklist_fill_state.dart';
 import 'package:smenka_mobile/pages/checklist_fill/cubit/checklist_photo_draft.dart';
-import 'package:smenka_mobile/widgets/_widgets.dart';
+import 'package:smenka_mobile/widgets/purged_photo_tile.dart';
+import 'package:smenka_mobile/widgets/section_data/_section_data.dart';
+import 'package:smenka_mobile/widgets/storage_image.dart';
 
 part '../widgets/_fill_item_tile.dart';
 part '../widgets/_item_photos_section.dart';

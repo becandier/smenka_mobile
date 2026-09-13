@@ -42,6 +42,55 @@ void main() {
       expect(photo.latitude, isNull);
       expect(photo.longitude, isNull);
     });
+
+    test('purged_at/expires_at парсятся (checklist_photo_retention)', () {
+      final dto = ChecklistItemPhotoDto.fromJson({
+        'id': 'p1',
+        'file_id': 'f1',
+        'position': 0,
+        'url': null,
+        'purged_at': '2026-09-24T02:00:41Z',
+        'expires_at': null,
+      });
+
+      final photo = dto.toDomain();
+
+      expect(photo.url, isNull);
+      expect(photo.purgedAt, isNotNull);
+      expect(photo.purgedAt!.isUtc, isTrue);
+      expect(photo.expiresAt, isNull);
+    });
+
+    test('живое фото: expires_at заполнен, purged_at — null', () {
+      final dto = ChecklistItemPhotoDto.fromJson({
+        'id': 'p1',
+        'file_id': 'f1',
+        'position': 0,
+        'expires_at': '2026-09-24T02:00:00Z',
+      });
+
+      final photo = dto.toDomain();
+
+      expect(photo.purgedAt, isNull);
+      expect(photo.expiresAt, isNotNull);
+      expect(photo.expiresAt!.isUtc, isTrue);
+    });
+
+    test(
+      'старый бэк без purged_at/expires_at (обратная совместимость) → null',
+      () {
+        final dto = ChecklistItemPhotoDto.fromJson({
+          'id': 'p1',
+          'file_id': 'f1',
+          'position': 0,
+        });
+
+        final photo = dto.toDomain();
+
+        expect(photo.purgedAt, isNull);
+        expect(photo.expiresAt, isNull);
+      },
+    );
   });
 
   group('ChecklistInstanceItemDto enum-маппинг', () {
