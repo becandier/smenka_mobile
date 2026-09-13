@@ -67,3 +67,4 @@ jobs:
             cd /opt/smenka
             docker compose -f docker-compose.prod.yml --env-file .env pull web
             docker compose -f docker-compose.prod.yml --env-file .env up -d web
+            docker image prune -f || true  # старый :latest без тега иначе копится на диске
