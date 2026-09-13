@@ -586,6 +586,8 @@
     "checklistPhotoDelete": "Удалить",
     "checklistPhotoGeoUnavailable": "Координаты недоступны",
     "checklistPhotoShiftFinished": "Время на дозаполнение чек-листа истекло",
+    "checklistPhotoPurgedLabel": "Удалено",
+    "checklistPhotoPurgedExplanation": "Фото удалено: истёк срок хранения (30 дней)",
     "checklistPhotoCaptionTaken": "Снято: {datetime}",
     "@checklistPhotoCaptionTaken": {
         "placeholders": {

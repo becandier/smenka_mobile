@@ -23,6 +23,12 @@ enum PhotoSource { camera, cameraOrGallery }
 /// через `StorageImage` по [fileId]. [position] задаёт порядок (его ставит
 /// сервер). [capturedAt] — UTC; для `cameraOrGallery` из галереи это время
 /// добавления, а не съёмки (см. семантику антифрода в ТЗ).
+///
+/// [purgedAt] (UTC) не `null` — объект удалён из хранилища по сроку хранения
+/// (`checklist_photo_retention`, 30 дней): в этом случае [url] всегда `null`,
+/// презайн не выдаётся, `StorageImage` для фото не создаётся — вместо
+/// картинки UI показывает плитку-заглушку. [expiresAt] (UTC) — когда фото
+/// будет удалено; сотруднику не показывается, поле только для модели.
 @freezed
 abstract class ChecklistItemPhoto with _$ChecklistItemPhoto {
   const factory ChecklistItemPhoto({
@@ -34,5 +40,7 @@ abstract class ChecklistItemPhoto with _$ChecklistItemPhoto {
     DateTime? capturedAt,
     double? latitude,
     double? longitude,
+    DateTime? purgedAt,
+    DateTime? expiresAt,
   }) = _ChecklistItemPhoto;
 }

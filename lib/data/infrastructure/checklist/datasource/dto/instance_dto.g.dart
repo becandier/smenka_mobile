@@ -158,6 +158,12 @@ _ChecklistItemPhotoDto _$ChecklistItemPhotoDtoFromJson(
       : DateTime.parse(json['captured_at'] as String),
   latitude: (json['latitude'] as num?)?.toDouble(),
   longitude: (json['longitude'] as num?)?.toDouble(),
+  purgedAt: json['purged_at'] == null
+      ? null
+      : DateTime.parse(json['purged_at'] as String),
+  expiresAt: json['expires_at'] == null
+      ? null
+      : DateTime.parse(json['expires_at'] as String),
 );
 
 Map<String, dynamic> _$ChecklistItemPhotoDtoToJson(
@@ -171,4 +177,6 @@ Map<String, dynamic> _$ChecklistItemPhotoDtoToJson(
   'captured_at': instance.capturedAt?.toIso8601String(),
   'latitude': instance.latitude,
   'longitude': instance.longitude,
+  'purged_at': instance.purgedAt?.toIso8601String(),
+  'expires_at': instance.expiresAt?.toIso8601String(),
 };

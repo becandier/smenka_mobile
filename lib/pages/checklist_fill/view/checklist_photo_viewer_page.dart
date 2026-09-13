@@ -5,7 +5,8 @@ import 'package:photo_view/photo_view_gallery.dart';
 import 'package:smenka_mobile/core/time/app_time.dart';
 import 'package:smenka_mobile/data/domain/checklist/_checklist.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
-import 'package:smenka_mobile/widgets/_widgets.dart';
+import 'package:smenka_mobile/widgets/purged_photo_tile.dart';
+import 'package:smenka_mobile/widgets/storage_image.dart';
 
 /// Полноэкранный просмотр фото пункта: свайп-галерея с зумом/паном на `photo_view`,
 /// подпись с временем/координатами и (на своей активной смене) удалением.
@@ -14,6 +15,12 @@ import 'package:smenka_mobile/widgets/_widgets.dart';
 /// ([isAddedSemantics] = true) метки помечаются как «время/место добавления»,
 /// а не съёмки (см. антифрод-границы в ТЗ). Удаление доступно, если передан
 /// [onDeletePhoto]; на чужой/завершённой смене он `null`.
+///
+/// Фото, удалённое из хранилища по сроку хранения (`purgedAt != null`,
+/// `checklist_photo_retention`), сюда обычно не попадает — тап по такой
+/// миниатюре просмотр не открывает (`_ItemPhotosSection`). Но между фото
+/// одного пункта можно листать, и соседнее может оказаться удалённым — тогда
+/// вместо `StorageImage` показывается заглушка, а не ошибка загрузки.
 @RoutePage()
 class ChecklistPhotoViewerPage extends StatefulWidget {
   const ChecklistPhotoViewerPage({
@@ -141,15 +148,25 @@ class _ChecklistPhotoViewerPageState extends State<ChecklistPhotoViewerPage> {
             backgroundDecoration: const BoxDecoration(color: Colors.black),
             builder: (context, i) {
               final photo = _photos[i];
+              // Фото могло быть удалено по сроку хранения уже после открытия
+              // просмотра (листание между фото пункта) — заглушка вместо
+              // попытки загрузить картинку, StorageImage не создаём.
+              final purged = photo.purgedAt != null;
               return PhotoViewGalleryPageOptions.customChild(
                 minScale: PhotoViewComputedScale.contained,
                 maxScale: PhotoViewComputedScale.covered * 2.5,
                 heroAttributes: PhotoViewHeroAttributes(tag: photo.id),
-                child: StorageImage(
-                  fileId: photo.fileId,
-                  initialUrl: photo.url,
-                  fit: BoxFit.contain,
-                ),
+                child: purged
+                    ? const PurgedPhotoTile(
+                        iconSize: 56,
+                        iconColor: Colors.white70,
+                        textColor: Colors.white70,
+                      )
+                    : StorageImage(
+                        fileId: photo.fileId,
+                        initialUrl: photo.url,
+                        fit: BoxFit.contain,
+                      ),
               );
             },
           ),
