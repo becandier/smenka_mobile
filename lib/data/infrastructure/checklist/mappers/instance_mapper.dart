@@ -44,6 +44,8 @@ extension ChecklistItemPhotoDtoMapper on ChecklistItemPhotoDto {
     capturedAt: capturedAt,
     latitude: latitude,
     longitude: longitude,
+    purgedAt: purgedAt,
+    expiresAt: expiresAt,
   );
 }
 

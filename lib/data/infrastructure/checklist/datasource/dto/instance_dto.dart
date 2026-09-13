@@ -101,6 +101,10 @@ abstract class ChecklistItemPhotoDto with _$ChecklistItemPhotoDto {
     DateTime? capturedAt,
     double? latitude,
     double? longitude,
+    // Срок хранения (checklist_photo_retention): оба поля nullable — старый
+    // бэк их не пришлёт (обратная совместимость), fromJson не ломается.
+    DateTime? purgedAt,
+    DateTime? expiresAt,
   }) = _ChecklistItemPhotoDto;
 
   factory ChecklistItemPhotoDto.fromJson(Map<String, dynamic> json) =>

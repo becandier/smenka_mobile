@@ -1213,7 +1213,9 @@ as List<ChecklistItemPhotoDto>,
 /// @nodoc
 mixin _$ChecklistItemPhotoDto {
 
- String get id; String get fileId; int get position; String? get url; DateTime? get urlExpiresAt; DateTime? get capturedAt; double? get latitude; double? get longitude;
+ String get id; String get fileId; int get position; String? get url; DateTime? get urlExpiresAt; DateTime? get capturedAt; double? get latitude; double? get longitude;// Срок хранения (checklist_photo_retention): оба поля nullable — старый
+// бэк их не пришлёт (обратная совместимость), fromJson не ломается.
+ DateTime? get purgedAt; DateTime? get expiresAt;
 /// Create a copy of ChecklistItemPhotoDto
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -1226,16 +1228,16 @@ $ChecklistItemPhotoDtoCopyWith<ChecklistItemPhotoDto> get copyWith => _$Checklis
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChecklistItemPhotoDto&&(identical(other.id, id) || other.id == id)&&(identical(other.fileId, fileId) || other.fileId == fileId)&&(identical(other.position, position) || other.position == position)&&(identical(other.url, url) || other.url == url)&&(identical(other.urlExpiresAt, urlExpiresAt) || other.urlExpiresAt == urlExpiresAt)&&(identical(other.capturedAt, capturedAt) || other.capturedAt == capturedAt)&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ChecklistItemPhotoDto&&(identical(other.id, id) || other.id == id)&&(identical(other.fileId, fileId) || other.fileId == fileId)&&(identical(other.position, position) || other.position == position)&&(identical(other.url, url) || other.url == url)&&(identical(other.urlExpiresAt, urlExpiresAt) || other.urlExpiresAt == urlExpiresAt)&&(identical(other.capturedAt, capturedAt) || other.capturedAt == capturedAt)&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude)&&(identical(other.purgedAt, purgedAt) || other.purgedAt == purgedAt)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,fileId,position,url,urlExpiresAt,capturedAt,latitude,longitude);
+int get hashCode => Object.hash(runtimeType,id,fileId,position,url,urlExpiresAt,capturedAt,latitude,longitude,purgedAt,expiresAt);
 
 @override
 String toString() {
-  return 'ChecklistItemPhotoDto(id: $id, fileId: $fileId, position: $position, url: $url, urlExpiresAt: $urlExpiresAt, capturedAt: $capturedAt, latitude: $latitude, longitude: $longitude)';
+  return 'ChecklistItemPhotoDto(id: $id, fileId: $fileId, position: $position, url: $url, urlExpiresAt: $urlExpiresAt, capturedAt: $capturedAt, latitude: $latitude, longitude: $longitude, purgedAt: $purgedAt, expiresAt: $expiresAt)';
 }
 
 
@@ -1246,7 +1248,7 @@ abstract mixin class $ChecklistItemPhotoDtoCopyWith<$Res>  {
   factory $ChecklistItemPhotoDtoCopyWith(ChecklistItemPhotoDto value, $Res Function(ChecklistItemPhotoDto) _then) = _$ChecklistItemPhotoDtoCopyWithImpl;
 @useResult
 $Res call({
- String id, String fileId, int position, String? url, DateTime? urlExpiresAt, DateTime? capturedAt, double? latitude, double? longitude
+ String id, String fileId, int position, String? url, DateTime? urlExpiresAt, DateTime? capturedAt, double? latitude, double? longitude, DateTime? purgedAt, DateTime? expiresAt
 });
 
 
@@ -1263,7 +1265,7 @@ class _$ChecklistItemPhotoDtoCopyWithImpl<$Res>
 
 /// Create a copy of ChecklistItemPhotoDto
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? fileId = null,Object? position = null,Object? url = freezed,Object? urlExpiresAt = freezed,Object? capturedAt = freezed,Object? latitude = freezed,Object? longitude = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? fileId = null,Object? position = null,Object? url = freezed,Object? urlExpiresAt = freezed,Object? capturedAt = freezed,Object? latitude = freezed,Object? longitude = freezed,Object? purgedAt = freezed,Object? expiresAt = freezed,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,fileId: null == fileId ? _self.fileId : fileId // ignore: cast_nullable_to_non_nullable
@@ -1273,7 +1275,9 @@ as String?,urlExpiresAt: freezed == urlExpiresAt ? _self.urlExpiresAt : urlExpir
 as DateTime?,capturedAt: freezed == capturedAt ? _self.capturedAt : capturedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,latitude: freezed == latitude ? _self.latitude : latitude // ignore: cast_nullable_to_non_nullable
 as double?,longitude: freezed == longitude ? _self.longitude : longitude // ignore: cast_nullable_to_non_nullable
-as double?,
+as double?,purgedAt: freezed == purgedAt ? _self.purgedAt : purgedAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,
   ));
 }
 
@@ -1358,10 +1362,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude,  DateTime? purgedAt,  DateTime? expiresAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ChecklistItemPhotoDto() when $default != null:
-return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude);case _:
+return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude,_that.purgedAt,_that.expiresAt);case _:
   return orElse();
 
 }
@@ -1379,10 +1383,10 @@ return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresA
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude,  DateTime? purgedAt,  DateTime? expiresAt)  $default,) {final _that = this;
 switch (_that) {
 case _ChecklistItemPhotoDto():
-return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude);case _:
+return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude,_that.purgedAt,_that.expiresAt);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1399,10 +1403,10 @@ return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresA
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String fileId,  int position,  String? url,  DateTime? urlExpiresAt,  DateTime? capturedAt,  double? latitude,  double? longitude,  DateTime? purgedAt,  DateTime? expiresAt)?  $default,) {final _that = this;
 switch (_that) {
 case _ChecklistItemPhotoDto() when $default != null:
-return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude);case _:
+return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresAt,_that.capturedAt,_that.latitude,_that.longitude,_that.purgedAt,_that.expiresAt);case _:
   return null;
 
 }
@@ -1414,7 +1418,7 @@ return $default(_that.id,_that.fileId,_that.position,_that.url,_that.urlExpiresA
 
 @JsonSerializable(fieldRename: FieldRename.snake)
 class _ChecklistItemPhotoDto implements ChecklistItemPhotoDto {
-  const _ChecklistItemPhotoDto({required this.id, required this.fileId, required this.position, this.url, this.urlExpiresAt, this.capturedAt, this.latitude, this.longitude});
+  const _ChecklistItemPhotoDto({required this.id, required this.fileId, required this.position, this.url, this.urlExpiresAt, this.capturedAt, this.latitude, this.longitude, this.purgedAt, this.expiresAt});
   factory _ChecklistItemPhotoDto.fromJson(Map<String, dynamic> json) => _$ChecklistItemPhotoDtoFromJson(json);
 
 @override final  String id;
@@ -1425,6 +1429,10 @@ class _ChecklistItemPhotoDto implements ChecklistItemPhotoDto {
 @override final  DateTime? capturedAt;
 @override final  double? latitude;
 @override final  double? longitude;
+// Срок хранения (checklist_photo_retention): оба поля nullable — старый
+// бэк их не пришлёт (обратная совместимость), fromJson не ломается.
+@override final  DateTime? purgedAt;
+@override final  DateTime? expiresAt;
 
 /// Create a copy of ChecklistItemPhotoDto
 /// with the given fields replaced by the non-null parameter values.
@@ -1439,16 +1447,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChecklistItemPhotoDto&&(identical(other.id, id) || other.id == id)&&(identical(other.fileId, fileId) || other.fileId == fileId)&&(identical(other.position, position) || other.position == position)&&(identical(other.url, url) || other.url == url)&&(identical(other.urlExpiresAt, urlExpiresAt) || other.urlExpiresAt == urlExpiresAt)&&(identical(other.capturedAt, capturedAt) || other.capturedAt == capturedAt)&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ChecklistItemPhotoDto&&(identical(other.id, id) || other.id == id)&&(identical(other.fileId, fileId) || other.fileId == fileId)&&(identical(other.position, position) || other.position == position)&&(identical(other.url, url) || other.url == url)&&(identical(other.urlExpiresAt, urlExpiresAt) || other.urlExpiresAt == urlExpiresAt)&&(identical(other.capturedAt, capturedAt) || other.capturedAt == capturedAt)&&(identical(other.latitude, latitude) || other.latitude == latitude)&&(identical(other.longitude, longitude) || other.longitude == longitude)&&(identical(other.purgedAt, purgedAt) || other.purgedAt == purgedAt)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,fileId,position,url,urlExpiresAt,capturedAt,latitude,longitude);
+int get hashCode => Object.hash(runtimeType,id,fileId,position,url,urlExpiresAt,capturedAt,latitude,longitude,purgedAt,expiresAt);
 
 @override
 String toString() {
-  return 'ChecklistItemPhotoDto(id: $id, fileId: $fileId, position: $position, url: $url, urlExpiresAt: $urlExpiresAt, capturedAt: $capturedAt, latitude: $latitude, longitude: $longitude)';
+  return 'ChecklistItemPhotoDto(id: $id, fileId: $fileId, position: $position, url: $url, urlExpiresAt: $urlExpiresAt, capturedAt: $capturedAt, latitude: $latitude, longitude: $longitude, purgedAt: $purgedAt, expiresAt: $expiresAt)';
 }
 
 
@@ -1459,7 +1467,7 @@ abstract mixin class _$ChecklistItemPhotoDtoCopyWith<$Res> implements $Checklist
   factory _$ChecklistItemPhotoDtoCopyWith(_ChecklistItemPhotoDto value, $Res Function(_ChecklistItemPhotoDto) _then) = __$ChecklistItemPhotoDtoCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String fileId, int position, String? url, DateTime? urlExpiresAt, DateTime? capturedAt, double? latitude, double? longitude
+ String id, String fileId, int position, String? url, DateTime? urlExpiresAt, DateTime? capturedAt, double? latitude, double? longitude, DateTime? purgedAt, DateTime? expiresAt
 });
 
 
@@ -1476,7 +1484,7 @@ class __$ChecklistItemPhotoDtoCopyWithImpl<$Res>
 
 /// Create a copy of ChecklistItemPhotoDto
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? fileId = null,Object? position = null,Object? url = freezed,Object? urlExpiresAt = freezed,Object? capturedAt = freezed,Object? latitude = freezed,Object? longitude = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? fileId = null,Object? position = null,Object? url = freezed,Object? urlExpiresAt = freezed,Object? capturedAt = freezed,Object? latitude = freezed,Object? longitude = freezed,Object? purgedAt = freezed,Object? expiresAt = freezed,}) {
   return _then(_ChecklistItemPhotoDto(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,fileId: null == fileId ? _self.fileId : fileId // ignore: cast_nullable_to_non_nullable
@@ -1486,7 +1494,9 @@ as String?,urlExpiresAt: freezed == urlExpiresAt ? _self.urlExpiresAt : urlExpir
 as DateTime?,capturedAt: freezed == capturedAt ? _self.capturedAt : capturedAt // ignore: cast_nullable_to_non_nullable
 as DateTime?,latitude: freezed == latitude ? _self.latitude : latitude // ignore: cast_nullable_to_non_nullable
 as double?,longitude: freezed == longitude ? _self.longitude : longitude // ignore: cast_nullable_to_non_nullable
-as double?,
+as double?,purgedAt: freezed == purgedAt ? _self.purgedAt : purgedAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,
   ));
 }
 
