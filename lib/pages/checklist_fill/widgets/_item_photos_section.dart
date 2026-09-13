@@ -58,7 +58,9 @@ class _ItemPhotosSection extends StatelessWidget {
                 _PhotoThumb(
                   photo: photos[i],
                   readOnly: readOnly,
-                  onTap: () => _openViewer(context, photos, i, readOnly),
+                  onTap: () => photos[i].purgedAt != null
+                      ? _showPurgedExplanation(context)
+                      : _openViewer(context, photos, i, readOnly),
                   onDelete: () => _onDeleteThumb(context, photos[i].id),
                 ),
               for (final draft in drafts)
@@ -123,6 +125,11 @@ class _ItemPhotosSection extends StatelessWidget {
     if (confirmed != true) return;
     await cubit.removePhoto(item, photoId);
   }
+
+  /// Фото удалено по сроку хранения — просмотр недоступен, только пояснение.
+  void _showPurgedExplanation(BuildContext context) {
+    context.modals.showInfo(context.l10n.checklistPhotoPurgedExplanation);
+  }
 }
 
 class _PhotoRequiredBadge extends StatelessWidget {
@@ -171,6 +178,11 @@ class _PhotoThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Удалено по сроку хранения (`checklist_photo_retention`) — показываем
+    // заглушку напрямую, без StorageImage: файла в хранилище больше нет,
+    // GET /files/{file_id} за ним ходить незачем.
+    final purged = photo.purgedAt != null;
+
     return SizedBox(
       width: _kThumbSize,
       height: _kThumbSize,
@@ -178,13 +190,18 @@ class _PhotoThumb extends StatelessWidget {
         children: [
           GestureDetector(
             onTap: onTap,
-            child: StorageImage(
-              fileId: photo.fileId,
-              initialUrl: photo.url,
-              width: _kThumbSize,
-              height: _kThumbSize,
-              borderRadius: BorderRadius.circular(10),
-            ),
+            child: purged
+                ? PurgedPhotoTile(
+                    borderRadius: BorderRadius.circular(10),
+                    backgroundColor: context.appColors.surface,
+                  )
+                : StorageImage(
+                    fileId: photo.fileId,
+                    initialUrl: photo.url,
+                    width: _kThumbSize,
+                    height: _kThumbSize,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
           ),
           if (!readOnly)
             Positioned(

@@ -1262,6 +1262,13 @@ class AppLocalizationsRu extends AppLocalizations {
       'Время на дозаполнение чек-листа истекло';
 
   @override
+  String get checklistPhotoPurgedLabel => 'Удалено';
+
+  @override
+  String get checklistPhotoPurgedExplanation =>
+      'Фото удалено: истёк срок хранения (30 дней)';
+
+  @override
   String checklistPhotoCaptionTaken(String datetime) {
     return 'Снято: $datetime';
   }

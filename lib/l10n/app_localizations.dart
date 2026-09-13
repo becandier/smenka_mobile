@@ -2380,6 +2380,18 @@ abstract class AppLocalizations {
   /// **'Время на дозаполнение чек-листа истекло'**
   String get checklistPhotoShiftFinished;
 
+  /// No description provided for @checklistPhotoPurgedLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Удалено'**
+  String get checklistPhotoPurgedLabel;
+
+  /// No description provided for @checklistPhotoPurgedExplanation.
+  ///
+  /// In ru, this message translates to:
+  /// **'Фото удалено: истёк срок хранения (30 дней)'**
+  String get checklistPhotoPurgedExplanation;
+
   /// No description provided for @checklistPhotoCaptionTaken.
   ///
   /// In ru, this message translates to:

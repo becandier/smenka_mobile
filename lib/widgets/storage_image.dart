@@ -5,6 +5,11 @@ import 'package:shimmer/shimmer.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/theme/colors/app_colors.dart.dart';
 import 'package:smenka_mobile/data/domain/file_storage/_file_storage.dart';
+import 'package:smenka_mobile/widgets/purged_photo_tile.dart';
+
+/// Код ошибки `GET /files/{file_id}` для файла, удалённого из хранилища по
+/// сроку хранения (`checklist_photo_retention`) — см. `docs/ERROR_FORMAT.md`.
+const _filePurgedErrorCode = 'FILE_PURGED';
 
 /// Показ файла из единого хранилища (`file_storage`) по стабильному [fileId].
 ///
@@ -16,6 +21,12 @@ import 'package:smenka_mobile/data/domain/file_storage/_file_storage.dart';
 /// Использование: `StorageImage(fileId: id, initialUrl: file.url)`. Репозиторий
 /// берётся из контекста (`context.read<FilesRepository>()`), он зарегистрирован
 /// глобально в `success_app`.
+///
+/// Если перезапрос ссылки вернул 410 `FILE_PURGED` (файл удалён по сроку
+/// хранения, `checklist_photo_retention`) — виджет показывает [PurgedPhotoTile]
+/// вместо общего состояния ошибки и больше не повторяет запрос: файла больше
+/// нет, повтор ничего не даст. Для остальных кодов ошибки поведение не
+/// меняется (виджет общий — им пользуется и база знаний).
 class StorageImage extends StatefulWidget {
   const StorageImage({
     required this.fileId,
@@ -46,6 +57,11 @@ class _StorageImageState extends State<StorageImage> {
   bool _refreshing = false;
   bool _failed = false;
 
+  /// `true` — перезапрос ссылки вернул 410 `FILE_PURGED`: файл удалён из
+  /// хранилища по сроку хранения, повторный запрос ничего не даст (в отличие
+  /// от [_failed] — деградации storage, где повтор осмыслен).
+  bool _purged = false;
+
   /// Ссылки, по которым уже была попытка авто-обновления — чтобы не
   /// зациклиться, если файл реально удалён, а не просто протух.
   final Set<String> _retriedUrls = {};
@@ -63,13 +79,14 @@ class _StorageImageState extends State<StorageImage> {
     if (oldWidget.fileId != widget.fileId) {
       _retriedUrls.clear();
       _failed = false;
+      _purged = false;
       _url = widget.initialUrl;
       if (_url == null) _refreshUrl();
     }
   }
 
   Future<void> _refreshUrl() async {
-    if (_refreshing) return;
+    if (_refreshing || _purged) return;
     setState(() {
       _refreshing = true;
       _failed = false;
@@ -83,9 +100,10 @@ class _StorageImageState extends State<StorageImage> {
         _url = file.url;
         _refreshing = false;
       }),
-      onFailure: (_) => setState(() {
+      onFailure: (error) => setState(() {
         _refreshing = false;
-        _failed = true;
+        _purged = error.code == _filePurgedErrorCode;
+        _failed = !_purged;
       }),
     );
   }
@@ -96,7 +114,9 @@ class _StorageImageState extends State<StorageImage> {
     final url = _url;
 
     if (url == null) {
-      content = _failed
+      content = _purged
+          ? const PurgedPhotoTile()
+          : _failed
           ? _StorageImageError(onRetry: _refreshUrl)
           : const _StorageImagePlaceholder();
     } else {
