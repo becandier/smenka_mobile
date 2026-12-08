@@ -126,6 +126,9 @@ void main() {
     orgRepo = _MockOrganizationRepository();
     scheduleRepo = _MockWorkScheduleRepository();
     checklistRepo = _MockChecklistRepository();
+    when(
+      () => checklistRepo.shiftChecklistsChanged,
+    ).thenAnswer((_) => const Stream.empty());
     geo = _MockGeoService();
     contextStorage = _MockShiftContextStorage();
     scheduleContextStorage = _MockWorkScheduleContextStorage();
@@ -3086,6 +3089,46 @@ void main() {
       expect(cubit.state.showChecklistGraceBlock, isTrue);
       expect(cubit.state.checklistGraceDeadlineAt, deadline);
       await cubit.close();
+    });
+
+    // Ревью авторизации, п.7: чек-лист завершённой смены дозаполнили не
+    // через блок (из уведомления) — блок перепроверяется по сигналу
+    // репозитория, а не висит до дедлайна.
+    test('сигнал «чек-листы смены изменились» по смене блока → блок '
+        'перепроверяется и гаснет; по другой смене — без запросов', () {
+      fakeAsync((async) {
+        final changes = StreamController<String>.broadcast();
+        when(
+          () => checklistRepo.shiftChecklistsChanged,
+        ).thenAnswer((_) => changes.stream);
+        final deadline = _fixedNow.add(const Duration(minutes: 20));
+        stubLastFinished(finishedShift());
+        stubChecklists([instance(fillDeadlineAt: deadline)]);
+
+        final cubit = buildCubit(now: () => _fixedNow.add(async.elapsed));
+        async.flushMicrotasks();
+        expect(cubit.state.showChecklistGraceBlock, isTrue);
+
+        changes.add('other-shift');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+        verify(
+          () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+        ).called(1);
+
+        // Все обязательные пункты закрыты из уведомления.
+        stubLastFinished(finishedShift(hasIncompleteRequiredChecklists: false));
+        changes.add('s1');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+
+        expect(cubit.state.showChecklistGraceBlock, isFalse);
+        verify(
+          () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+        ).called(1);
+
+        cubit.close();
+        changes.close();
+        async.flushMicrotasks();
+      });
     });
 
     test('авто-завершение фоновым поллингом → тоже проверяет окно '

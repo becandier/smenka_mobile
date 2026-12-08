@@ -50,6 +50,13 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       }
       _ensureContextSelection();
     });
+    // Блок окна дозаполнения: чек-лист завершённой смены могли дозаполнить
+    // не через него — например, из уведомления `checklist_reminder`.
+    _checklistChangesSub = _checklistRepository
+        .shiftChecklistsChangedWhere(
+          (shiftId) => shiftId == state.checklistGraceShift?.id,
+        )
+        .listen((_) => unawaited(_loadChecklistGrace()));
     _watchConnectivity();
     _init();
   }
@@ -227,6 +234,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   }
 
   StreamSubscription<List<Organization>>? _orgSubscription;
+  StreamSubscription<String>? _checklistChangesSub;
 
   /// Подписка на изменения сети — для пассивной индикации офлайна (баннер).
   /// Не блокирует операции смены: трекер продолжает считать время локально.
@@ -1364,6 +1372,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       status: ShiftStatus.finished,
       limit: 1,
     );
+    if (isClosed) return;
     final shift = result.fold(
       onSuccess: (paginator) => paginator.data?.firstOrNull,
       onFailure: (_) => null,
@@ -1379,6 +1388,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
     final checklistsResult = await _checklistRepository.getShiftChecklists(
       shift.id,
     );
+    if (isClosed) return;
     final deadline = checklistsResult.fold(
       onSuccess: (items) => items
           .where((i) => i.fillAllowed && i.fillDeadlineAt != null)
@@ -1567,6 +1577,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
     _stopIdleTicker();
     _stopChecklistGraceTimer();
     _orgSubscription?.cancel();
+    _checklistChangesSub?.cancel();
     _connectivitySub?.cancel();
     return super.close();
   }

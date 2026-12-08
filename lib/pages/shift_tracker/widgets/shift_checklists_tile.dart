@@ -13,10 +13,28 @@ class _ShiftChecklistsTile extends StatefulWidget {
 class _ShiftChecklistsTileState extends State<_ShiftChecklistsTile> {
   late Future<List<ChecklistInstance>> _future;
 
+  /// Чек-лист могли заполнить не через эту плитку — например, из
+  /// уведомления `checklist_reminder` поверх вкладки «Смена»: без
+  /// перечитывания счётчик и предупреждение о незаполненных устаревали бы до
+  /// перемонтирования.
+  late final StreamSubscription<String> _changes;
+
   @override
   void initState() {
     super.initState();
     _future = _fetch();
+    _changes = context
+        .read<ChecklistRepository>()
+        .shiftChecklistsChangedWhere((shiftId) => shiftId == widget.shiftId)
+        .listen((_) {
+          if (mounted) setState(() => _future = _fetch());
+        });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_changes.cancel());
+    super.dispose();
   }
 
   Future<List<ChecklistInstance>> _fetch() async {
