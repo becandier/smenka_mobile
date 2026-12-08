@@ -38,6 +38,13 @@ dependencies:
   talker_dio_logger: ^5.0.0
   talker_bloc_logger: ^5.0.0
   firebase_analytics: ^12.0.0
+  # web_push: FCM-токен браузера и сообщения от service worker. 16.3.0 —
+  # наименьшая версия ветки 16.x, совместимая с закреплённым firebase_core
+  # 4.10.0 (Flutter 3.41.2 в Dockerfile): остальные FlutterFire-пакеты и Firebase
+  # JS SDK (12.14.0 у firebase_core_web 3.8.0) не меняются. 17.x требует
+  # firebase_core ^5, 17.1 — ещё и Flutter 3.44. Web-часть firebase_messaging_web
+  # 4.2.0–4.2.5 одинакова (дальше только поднятие зависимостей).
+  firebase_messaging: ^16.3.0
   freezed_annotation: ^3.0.0
   json_annotation: ^4.12.0
   flutter_gen: ^5.10.0
