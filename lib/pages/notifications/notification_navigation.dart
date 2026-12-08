@@ -6,79 +6,46 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/router/app_modals.dart';
 import 'package:smenka_mobile/core/router/app_router.dart';
+import 'package:smenka_mobile/data/domain/checklist/_checklist.dart';
 import 'package:smenka_mobile/data/domain/notification/models/_models.dart';
 import 'package:smenka_mobile/data/domain/organization/repositories/organization_repository.dart';
 import 'package:smenka_mobile/data/domain/shift/repositories/shift_repository.dart';
 import 'package:smenka_mobile/l10n/error_localization.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
+import 'package:smenka_mobile/pages/notifications/notification_target.dart';
 
-/// Действие в payload уведомления `shift_manual_changed`
-/// (`backend.md`: `created | updated | deleted | restored`).
-enum _ShiftManualChangeAction {
-  created('created'),
-  updated('updated'),
-  deleted('deleted'),
-  restored('restored');
-
-  const _ShiftManualChangeAction(this.value);
-
-  final String value;
-
-  /// Незнакомое (будущее) значение → `null` — форвард-совместимость, как и
-  /// у `notification.type` целиком.
-  static _ShiftManualChangeAction? fromValue(String? value) =>
-      values.where((e) => e.value == value).firstOrNull;
-}
-
-/// Маппинг `notification.type → переход`, расширяемый: новый тип уведомления
-/// добавляется новым `case` без правки остальной ленты/бэка.
+/// Переход по тапу на уведомление. Разбор `type`/`payload` — в
+/// [resolveNotificationTarget] (чистая логика, покрыта тестами); здесь —
+/// только исполнение через роутер. Новый тип уведомления добавляется новой
+/// целью там и новым `case` здесь.
 ///
-/// Незнакомый (будущий) тип — форвард-совместимость: просто ничего не
-/// открываем (уведомление уже помечено прочитанным вызывающей стороной).
+/// Нет цели (незнакомый или информационный тип, битый payload) — ничего не
+/// открываем: уведомление уже помечено прочитанным вызывающей стороной.
 Future<void> navigateForNotification(
   BuildContext context,
   AppNotification notification,
 ) async {
-  switch (notification.type) {
-    case 'test_assigned':
-      final assignmentId = notification.payload?['assignment_id'] as String?;
-      if (assignmentId != null) {
-        unawaited(
-          context.router.root.push(
-            TestAttemptRoute(assignmentId: assignmentId),
-          ),
-        );
-      }
-    case 'shift_manual_changed':
-      await _navigateToShift(context, notification.payload);
-    case 'payroll_adjustment_changed':
+  switch (resolveNotificationTarget(notification)) {
+    case TestAttemptTarget(:final assignmentId):
+      unawaited(
+        context.router.root.push(TestAttemptRoute(assignmentId: assignmentId)),
+      );
+    case ShiftDetailTarget(:final shiftId):
+      await _navigateToShift(context, shiftId);
+    case MyAdjustmentsTarget():
       await _navigateToAdjustments(context);
-    default:
+    case final ChecklistFillTarget target:
+      await _navigateToChecklistFill(context, target);
+    case null:
       break;
   }
 }
 
-/// Деталь смены по `payload = { shift_id, action, started_at, ... }`.
-/// `action == "deleted"` — уведомление остаётся информационным, перехода нет
-/// (смена больше не читается ни одним эндпоинтом).
-///
-/// Смена открывается напрямую по id (`GET /shifts/{shift_id}`,
-/// `shift_self_detail`) — `started_at` из payload больше не участвует:
-/// если админ сдвинул начало смены после отправки уведомления, старое время
-/// в payload больше не ломает переход.
-Future<void> _navigateToShift(
-  BuildContext context,
-  Map<String, dynamic>? payload,
-) async {
-  if (payload == null) return;
-  final action = _ShiftManualChangeAction.fromValue(
-    payload['action'] as String?,
-  );
-  if (action == _ShiftManualChangeAction.deleted) return;
-
-  final shiftId = payload['shift_id'] as String?;
-  if (shiftId == null) return;
-
+/// Деталь смены (`shift_manual_changed`) открывается напрямую по id
+/// (`GET /shifts/{shift_id}`, `shift_self_detail`) — `started_at` из payload
+/// не участвует: если админ сдвинул начало смены после отправки уведомления,
+/// старое время в payload не ломает переход.
+Future<void> _navigateToShift(BuildContext context, String shiftId) async {
   final result = await context.read<ShiftRepository>().getShiftById(shiftId);
   if (!context.mounted) return;
   result.fold(
@@ -107,4 +74,51 @@ Future<void> _navigateToAdjustments(BuildContext context) async {
     return;
   }
   context.modals.showInfo(context.l10n.notificationOpenMyEarningsHint);
+}
+
+/// Напоминание о чек-листе (`checklist_reminder`). Сначала проверяем, можно
+/// ли ещё заполнять (деталь экземпляра, серверный `fill_allowed`):
+/// - можно — экран заполнения;
+/// - нельзя (смена закрыта и окно дозаполнения прошло, смена/экземпляр
+///   удалены) — сообщение по коду ошибки и история смен, где эта смена
+///   видна целиком;
+/// - сеть — только сообщение, повторный тап попробует снова.
+Future<void> _navigateToChecklistFill(
+  BuildContext context,
+  ChecklistFillTarget target,
+) async {
+  final result = await context.read<ChecklistRepository>().getInstanceDetail(
+    target.shiftId,
+    target.instanceId,
+  );
+  if (!context.mounted) return;
+  switch (decideChecklistReminder(result)) {
+    case ChecklistReminderOpenFill():
+      unawaited(
+        context.router.root.push(
+          ChecklistFillRoute(
+            shiftId: target.shiftId,
+            instanceId: target.instanceId,
+            organizationId: target.organizationId,
+          ),
+        ),
+      );
+    case ChecklistReminderUnavailable(:final code, :final message):
+      context.modals.showError(
+        localizedErrorMessage(context, code: code, fallback: message),
+      );
+      unawaited(
+        context.router.root.navigate(
+          const MainRouterRoute(
+            children: [
+              HistoryTab(children: [ShiftHistoryRoute()]),
+            ],
+          ),
+        ),
+      );
+    case ChecklistReminderLoadFailed(:final code, :final message):
+      context.modals.showError(
+        localizedErrorMessage(context, code: code, fallback: message),
+      );
+  }
 }

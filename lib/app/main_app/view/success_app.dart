@@ -199,9 +199,12 @@ class _SuccessAppState extends State<_SuccessApp> {
           ),
           // Глобальный кубит (по образцу AuthCubit, см. lib/shared/) — счётчик
           // непрочитанных нужен в аппбаре всех табов шелла одновременно.
+          // Сам опрашивает счётчик, пока пользователь авторизован и
+          // приложение на переднем плане (checklist_notifications).
           BlocProvider(
             create: (context) => NotificationsCubit(
               repository: context.read<NotificationRepository>(),
+              authNotifier: widget.authNotifier,
             ),
           ),
           // Промо установки PWA (pwa_install_promo) — глобальный кубит: одно и

@@ -22,12 +22,24 @@ class NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
+  // Ссылка сохраняется в initState: в dispose читать провайдер по контексту
+  // уже небезопасно.
+  late final NotificationsCubit _cubit;
+
   @override
   void initState() {
     super.initState();
     // Лента грузится лениво здесь (не в конструкторе глобального кубита) —
-    // см. doc-комментарий `NotificationsCubit`.
-    context.read<NotificationsCubit>().loadFeed();
+    // см. doc-комментарий `NotificationsCubit`. Пока страница открыта, кубит
+    // обновляет ленту и при возврате в приложение (checklist_notifications).
+    _cubit = context.read<NotificationsCubit>();
+    unawaited(_cubit.openFeed());
+  }
+
+  @override
+  void dispose() {
+    _cubit.closeFeed();
+    super.dispose();
   }
 
   @override
