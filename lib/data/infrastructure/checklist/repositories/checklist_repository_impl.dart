@@ -1,3 +1,4 @@
+import 'package:rxdart/subjects.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/network/task_handler.dart';
 import 'package:smenka_mobile/data/domain/checklist/_checklist.dart';
@@ -9,6 +10,24 @@ class ChecklistRepositoryImpl with TaskHandler implements ChecklistRepository {
     : _dataSource = dataSource;
 
   final ChecklistDataSource _dataSource;
+
+  /// Репозиторий живёт всё время работы приложения (DI), поэтому subject не
+  /// закрывается.
+  final PublishSubject<String> _shiftChecklistsChanged =
+      PublishSubject<String>();
+
+  @override
+  Stream<String> get shiftChecklistsChanged => _shiftChecklistsChanged.stream;
+
+  /// Сообщает подписчикам [shiftChecklistsChanged] об успешной правке.
+  Future<Task<T>> _notifyOnSuccess<T>(
+    String shiftId,
+    Future<Task<T>> mutation,
+  ) async {
+    final result = await mutation;
+    if (result is TaskSuccess<T>) _shiftChecklistsChanged.add(shiftId);
+    return result;
+  }
 
   @override
   Future<Task<List<EffectiveChecklistTemplate>>> getEffectiveTemplates(
@@ -50,16 +69,19 @@ class ChecklistRepositoryImpl with TaskHandler implements ChecklistRepository {
     required bool isCompleted,
     String? comment,
   }) {
-    return execute(() async {
-      final dto = await _dataSource.updateInstanceItem(
-        shiftId,
-        instanceId,
-        itemId,
-        isCompleted: isCompleted,
-        comment: comment,
-      );
-      return dto.toDomain();
-    });
+    return _notifyOnSuccess(
+      shiftId,
+      execute(() async {
+        final dto = await _dataSource.updateInstanceItem(
+          shiftId,
+          instanceId,
+          itemId,
+          isCompleted: isCompleted,
+          comment: comment,
+        );
+        return dto.toDomain();
+      }),
+    );
   }
 
   // --- Item photos ---
@@ -74,18 +96,21 @@ class ChecklistRepositoryImpl with TaskHandler implements ChecklistRepository {
     double? latitude,
     double? longitude,
   }) {
-    return execute(() async {
-      final dto = await _dataSource.addItemPhoto(
-        shiftId,
-        instanceId,
-        itemId,
-        fileId: fileId,
-        capturedAt: capturedAt,
-        latitude: latitude,
-        longitude: longitude,
-      );
-      return dto.toDomain();
-    });
+    return _notifyOnSuccess(
+      shiftId,
+      execute(() async {
+        final dto = await _dataSource.addItemPhoto(
+          shiftId,
+          instanceId,
+          itemId,
+          fileId: fileId,
+          capturedAt: capturedAt,
+          latitude: latitude,
+          longitude: longitude,
+        );
+        return dto.toDomain();
+      }),
+    );
   }
 
   @override
@@ -95,8 +120,11 @@ class ChecklistRepositoryImpl with TaskHandler implements ChecklistRepository {
     String itemId,
     String photoId,
   ) {
-    return execute(
-      () => _dataSource.deleteItemPhoto(shiftId, instanceId, itemId, photoId),
+    return _notifyOnSuccess(
+      shiftId,
+      execute(
+        () => _dataSource.deleteItemPhoto(shiftId, instanceId, itemId, photoId),
+      ),
     );
   }
 }

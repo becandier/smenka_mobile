@@ -126,6 +126,9 @@ void main() {
     orgRepo = _MockOrganizationRepository();
     scheduleRepo = _MockWorkScheduleRepository();
     checklistRepo = _MockChecklistRepository();
+    when(
+      () => checklistRepo.shiftChecklistsChanged,
+    ).thenAnswer((_) => const Stream.empty());
     geo = _MockGeoService();
     contextStorage = _MockShiftContextStorage();
     scheduleContextStorage = _MockWorkScheduleContextStorage();
@@ -3085,6 +3088,123 @@ void main() {
       expect(ok, isTrue);
       expect(cubit.state.showChecklistGraceBlock, isTrue);
       expect(cubit.state.checklistGraceDeadlineAt, deadline);
+      await cubit.close();
+    });
+
+    // Ревью авторизации, п.7: чек-лист завершённой смены дозаполнили не
+    // через блок (из уведомления) — блок перепроверяется по сигналу
+    // репозитория, а не висит до дедлайна.
+    test('сигнал «чек-листы смены изменились» по смене блока → блок '
+        'перепроверяется и гаснет; по другой смене — без запросов', () {
+      fakeAsync((async) {
+        final changes = StreamController<String>.broadcast();
+        when(
+          () => checklistRepo.shiftChecklistsChanged,
+        ).thenAnswer((_) => changes.stream);
+        final deadline = _fixedNow.add(const Duration(minutes: 20));
+        stubLastFinished(finishedShift());
+        stubChecklists([instance(fillDeadlineAt: deadline)]);
+
+        final cubit = buildCubit(now: () => _fixedNow.add(async.elapsed));
+        async.flushMicrotasks();
+        expect(cubit.state.showChecklistGraceBlock, isTrue);
+
+        changes.add('other-shift');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+        verify(
+          () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+        ).called(1);
+
+        // Все обязательные пункты закрыты из уведомления.
+        stubLastFinished(finishedShift(hasIncompleteRequiredChecklists: false));
+        changes.add('s1');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+
+        expect(cubit.state.showChecklistGraceBlock, isFalse);
+        verify(
+          () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+        ).called(1);
+
+        cubit.close();
+        changes.close();
+        async.flushMicrotasks();
+      });
+    });
+
+    // Повторное ревью авторизации, п.4.
+    test('сетевой сбой перечитывания по сигналу → блок остаётся с прежним '
+        'дедлайном', () {
+      fakeAsync((async) {
+        final changes = StreamController<String>.broadcast();
+        when(
+          () => checklistRepo.shiftChecklistsChanged,
+        ).thenAnswer((_) => changes.stream);
+        final deadline = _fixedNow.add(const Duration(minutes: 20));
+        stubLastFinished(finishedShift());
+        stubChecklists([instance(fillDeadlineAt: deadline)]);
+
+        final cubit = buildCubit(now: () => _fixedNow.add(async.elapsed));
+        async.flushMicrotasks();
+        expect(cubit.state.showChecklistGraceBlock, isTrue);
+
+        when(
+          () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+        ).thenAnswer(
+          (_) async =>
+              const Task<DefaultPaginator<Shift>>.failure(_networkError),
+        );
+        changes.add('s1');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+        expect(cubit.state.showChecklistGraceBlock, isTrue);
+        expect(cubit.state.checklistGraceDeadlineAt, deadline);
+
+        // Сбой на втором запросе (деталь чек-листов) — тоже без гашения.
+        stubLastFinished(finishedShift());
+        when(() => checklistRepo.getShiftChecklists(any())).thenAnswer(
+          (_) async =>
+              const Task<List<ChecklistInstance>>.failure(_networkError),
+        );
+        changes.add('s1');
+        async.elapse(ShiftChecklistsChanges.debounce * 2);
+        expect(cubit.state.showChecklistGraceBlock, isTrue);
+        expect(cubit.state.checklistGraceDeadlineAt, deadline);
+
+        cubit.close();
+        changes.close();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('ответ ранней проверки окна, пришедший позже свежей, '
+        'игнорируется', () async {
+      final deadline = _fixedNow.add(const Duration(minutes: 20));
+      stubLastFinished(finishedShift());
+      stubChecklists([instance(fillDeadlineAt: deadline)]);
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.showChecklistGraceBlock, isTrue);
+
+      final stale = Completer<Task<DefaultPaginator<Shift>>>();
+      final fresh = Completer<Task<DefaultPaginator<Shift>>>();
+      final responses = [stale.future, fresh.future];
+      when(
+        () => shiftRepo.getShifts(status: ShiftStatus.finished, limit: 1),
+      ).thenAnswer((_) => responses.removeAt(0));
+
+      final first = cubit.refreshChecklistGrace();
+      final second = cubit.refreshChecklistGrace();
+      // Свежая: всё дозаполнено — блок гаснет.
+      fresh.complete(
+        _shiftsPage([finishedShift(hasIncompleteRequiredChecklists: false)]),
+      );
+      await second;
+      expect(cubit.state.showChecklistGraceBlock, isFalse);
+      // Ранняя (ещё с незаполненным) приходит позже и не воскрешает блок.
+      stale.complete(_shiftsPage([finishedShift()]));
+      await first;
+      await pumpEventQueue();
+      expect(cubit.state.showChecklistGraceBlock, isFalse);
+
       await cubit.close();
     });
 

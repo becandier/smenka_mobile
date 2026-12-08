@@ -30,6 +30,7 @@ class ChecklistFillRoute extends PageRouteInfo<ChecklistFillRouteArgs> {
            key: key,
          ),
          rawPathParams: {'shiftId': shiftId, 'instanceId': instanceId},
+         rawQueryParams: {'organizationId': organizationId},
          initialChildren: children,
        );
 
@@ -39,10 +40,12 @@ class ChecklistFillRoute extends PageRouteInfo<ChecklistFillRouteArgs> {
     name,
     builder: (data) {
       final pathParams = data.inheritedPathParams;
+      final queryParams = data.queryParams;
       final args = data.argsAs<ChecklistFillRouteArgs>(
         orElse: () => ChecklistFillRouteArgs(
           shiftId: pathParams.getString('shiftId'),
           instanceId: pathParams.getString('instanceId'),
+          organizationId: queryParams.optString('organizationId'),
         ),
       );
       return ChecklistFillPage(

@@ -119,7 +119,7 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
     return execute(() async {
       final dto = await request();
       final token = dto.toDomain();
-      await _tokenStorage.saveTokens(
+      await _tokenStorage.beginSession(
         accessToken: token.accessToken,
         refreshToken: token.refreshToken,
       );
@@ -141,18 +141,42 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
     });
   }
 
+  /// Выход: сессия завершается локально сразу, refresh отзывается на
+  /// сервере после.
+  ///
+  /// На web кэш вкладки мог отстать от общего хранилища: другая вкладка
+  /// ротировала пару (тогда отзывать надо её refresh, старый сервер уже
+  /// отозвал) или вошла под другим пользователем (тогда хранилище — её:
+  /// вкладка забывает свою сессию без `clearTokens`, иначе выход отсюда
+  /// разлогинил бы чужой аккаунт). Локальная очистка идёт до сетевого
+  /// запроса: refresh, который `AuthInterceptor` сейчас ведёт, увидит смену
+  /// сессии и не сохранит новую пару. Если она уже пишется, `clearTokens`
+  /// удалит ключи после записи, а пользователь выходит, не дожидаясь её.
   @override
   Future<Task<void>> logout() async {
+    final reload = await _tokenStorage.reload();
     final refreshToken = _tokenStorage.refreshToken;
+    final Future<void> clearing;
+    if (reload == TokenReloadResult.foreignSession) {
+      _tokenStorage.forgetSession();
+      clearing = Future<void>.value();
+    } else {
+      clearing = _tokenStorage.clearTokens();
+    }
+    _authNotifier.setState(const AuthState.unauthenticated());
+    try {
+      await clearing;
+    } catch (_) {
+      // Кэш уже пуст, а пару, которую не удалось стереть из хранилища,
+      // reload в эту вкладку не вернёт (см. AuthTokenStorage.reload).
+    }
     if (refreshToken != null) {
       try {
         await _dataSource.logout(refreshToken: refreshToken);
       } catch (_) {
-        // Серверный logout может упасть — очищаем локально в любом случае
+        // Серверный logout может упасть — локально сессия уже закрыта
       }
     }
-    await _tokenStorage.clearTokens();
-    _authNotifier.setState(const AuthState.unauthenticated());
     return const Task.success(null);
   }
 }

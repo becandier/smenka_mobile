@@ -15,9 +15,11 @@ T _$identity<T>(T value) => value;
 mixin _$NotificationsState {
 
  PaginatedSectionData<AppNotification> get feed;/// Счётчик непрочитанных для бейджа колокольчика. Обновляется при заходе
-/// в шелл (конструктор), на pull-to-refresh ленты и после read/read-all.
-/// Намеренно без отдельного `FeatureStatus` — сбой обновления счётчика
-/// не критичен для UX, просто оставляем прежнее значение.
+/// в шелл (конструктор), опросом раз в минуту на переднем плане и при
+/// возврате в приложение (`checklist_notifications`), на pull-to-refresh
+/// ленты и после read/read-all. Намеренно без отдельного `FeatureStatus`
+/// — сбой обновления счётчика не критичен для UX, просто оставляем
+/// прежнее значение.
  int get unreadCount; bool get markingAllRead;
 /// Create a copy of NotificationsState
 /// with the given fields replaced by the non-null parameter values.
@@ -226,9 +228,11 @@ class _NotificationsState implements NotificationsState {
 
 @override@JsonKey() final  PaginatedSectionData<AppNotification> feed;
 /// Счётчик непрочитанных для бейджа колокольчика. Обновляется при заходе
-/// в шелл (конструктор), на pull-to-refresh ленты и после read/read-all.
-/// Намеренно без отдельного `FeatureStatus` — сбой обновления счётчика
-/// не критичен для UX, просто оставляем прежнее значение.
+/// в шелл (конструктор), опросом раз в минуту на переднем плане и при
+/// возврате в приложение (`checklist_notifications`), на pull-to-refresh
+/// ленты и после read/read-all. Намеренно без отдельного `FeatureStatus`
+/// — сбой обновления счётчика не критичен для UX, просто оставляем
+/// прежнее значение.
 @override@JsonKey() final  int unreadCount;
 @override@JsonKey() final  bool markingAllRead;
 

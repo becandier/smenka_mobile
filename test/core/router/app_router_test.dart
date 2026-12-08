@@ -117,4 +117,49 @@ void main() {
       isTrue,
     );
   });
+
+  // checklist_notifications: тап по `checklist_reminder` в ленте (root-роут
+  // `NotificationsPage`) пушит `ChecklistFillRoute` через
+  // `context.router.root` — без регистрации у root push молча не найдёт
+  // маршрут. Абсолютный путь (с `/`) бывает только у root-роутов; параметры
+  // пути совпадают с `@pathParam` у `ChecklistFillPage`.
+  test('ChecklistFillRoute зарегистрирован у root для уведомлений', () {
+    final source = File('lib/core/router/app_router.dart').readAsStringSync();
+    final pattern = RegExp(
+      r'AutoRoute\(\s*page:\s*ChecklistFillRoute\.page,\s*'
+      r"path:\s*'/checklist-fill/:shiftId/:instanceId',?\s*\)",
+    );
+    expect(
+      source.contains(pattern),
+      isTrue,
+      reason:
+          'У root должен быть AutoRoute(page: ChecklistFillRoute.page, path: '
+          "'/checklist-fill/:shiftId/:instanceId').",
+    );
+  });
+
+  // Ревью №5: после F5 на прямой ссылке args роута нет, страница собирается
+  // из URL. organizationId (нужен для загрузки фото) должен приходить из
+  // query, иначе обязательное фото не заполнить.
+  test('organizationId у ChecklistFillPage — query-параметр', () {
+    final page = File(
+      'lib/pages/checklist_fill/view/checklist_fill_page.dart',
+    ).readAsStringSync();
+    expect(
+      page.contains(RegExp(r'@queryParam\s+this\.organizationId')),
+      isTrue,
+      reason: 'ChecklistFillPage.organizationId должен быть @queryParam',
+    );
+
+    final generated = File(
+      'lib/core/router/app_router.gr.dart',
+    ).readAsStringSync();
+    expect(
+      generated.contains(
+        "organizationId: queryParams.optString('organizationId')",
+      ),
+      isTrue,
+      reason: 'make gen: ChecklistFillRoute читает organizationId из URL',
+    );
+  });
 }

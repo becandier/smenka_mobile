@@ -32,6 +32,9 @@ class DioInitializer implements ServiceInitializer {
     final dio = Dio();
     dio.options.baseUrl = '${appConfig.endPoint}/api/v1';
 
+    // Refresh и повтор запроса после него AuthInterceptor шлёт через свои
+    // экземпляры Dio (настройки и транспорт этого, без него самого): повтор
+    // через этот же Dio вешал очередь QueuedInterceptor, если падал.
     final authInterceptor = AuthInterceptor(
       tokenStorage: tokenStorage,
       authNotifier: authNotifier,

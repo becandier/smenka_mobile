@@ -11,9 +11,11 @@ abstract class NotificationsState with _$NotificationsState {
     PaginatedSectionData<AppNotification> feed,
 
     /// Счётчик непрочитанных для бейджа колокольчика. Обновляется при заходе
-    /// в шелл (конструктор), на pull-to-refresh ленты и после read/read-all.
-    /// Намеренно без отдельного `FeatureStatus` — сбой обновления счётчика
-    /// не критичен для UX, просто оставляем прежнее значение.
+    /// в шелл (конструктор), опросом раз в минуту на переднем плане и при
+    /// возврате в приложение (`checklist_notifications`), на pull-to-refresh
+    /// ленты и после read/read-all. Намеренно без отдельного `FeatureStatus`
+    /// — сбой обновления счётчика не критичен для UX, просто оставляем
+    /// прежнее значение.
     @Default(0) int unreadCount,
 
     @Default(false) bool markingAllRead,

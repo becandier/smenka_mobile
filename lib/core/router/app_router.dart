@@ -93,6 +93,15 @@ class AppRouter extends RootStackRouter {
     // — там нет орг-таба в контексте, из которого обычно пушатся эти экраны.
     AutoRoute(page: ShiftDetailRoute.page, path: '/shift-detail'),
     AutoRoute(page: MyAdjustmentsRoute.page, path: '/my-adjustments/:orgId'),
+    // Заполнение чек-листа из уведомления `checklist_reminder`
+    // (checklist_notifications). Путь отличается от табового
+    // `shifts/:shiftId/checklists/:instanceId`: таб «Смена» смонтирован на
+    // пустом пути под `/`, и одинаковый путь у root сделал бы web-URL
+    // неоднозначным.
+    AutoRoute(
+      page: ChecklistFillRoute.page,
+      path: '/checklist-fill/:shiftId/:instanceId',
+    ),
     // Полноэкранный просмотр фото чек-листа — поверх табов (root), один на все
     // вкладки; пушится через `context.router.root.push(...)`.
     CustomRoute<void>(
