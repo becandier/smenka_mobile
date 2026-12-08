@@ -388,6 +388,149 @@ void main() {
       });
     });
 
+    // Ревью №4: опрос ушёл до прочтения, сервер успел учесть прочтение —
+    // ответ опроса уже уменьшен, и локальный декремент поверх него посчитал
+    // бы уведомление дважды.
+    test('гонка опроса с markRead не даёт двойного декремента', () {
+      fakeAsync((async) {
+        final pollResponses = <Completer<Task<int>>>[];
+        when(() => repo.getUnreadCount()).thenAnswer((_) {
+          final completer = Completer<Task<int>>();
+          pollResponses.add(completer);
+          return completer.future;
+        });
+        when(
+          () => repo.getNotifications(limit: any(named: 'limit')),
+        ).thenAnswer((_) async => _page([_notification()]));
+        final markReadResponse = Completer<Task<AppNotification>>();
+        when(
+          () => repo.markRead('n1'),
+        ).thenAnswer((_) => markReadResponse.future);
+
+        final cubit = build();
+        unawaited(cubit.openFeed());
+        async.flushMicrotasks();
+        pollResponses.single.complete(const Task<int>.success(3));
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 3);
+
+        // Тик опроса: запрос ушёл, ответа ещё нет.
+        async.elapse(interval);
+        expect(pollResponses, hasLength(2));
+
+        // Прочтение стартовало, сервер его учёл, опрос вернул уже 2.
+        unawaited(cubit.markRead('n1'));
+        async.flushMicrotasks();
+        pollResponses.last.complete(const Task<int>.success(2));
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 3);
+
+        markReadResponse.complete(Task.success(_notification(isRead: true)));
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 2);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    // Ревью №1: при возврате в приложение `loadFeed` получает 401, refresh
+    // не проходит, интерцептор ставит `unauthenticated` — кубит чистится. Ответ
+    // ленты приходит уже после сброса и не должен вернуть данные пользователя
+    // A, которые пользователь B увидел бы после входа.
+    test('ответ ленты из прошлой сессии не возвращает данные прошлого '
+        'пользователя', () {
+      fakeAsync((async) {
+        final userAFeed = _notification(id: 'a1');
+        final feedResponses =
+            <Completer<Task<DefaultPaginator<AppNotification>>>>[];
+        when(
+          () => repo.getNotifications(limit: any(named: 'limit')),
+        ).thenAnswer((_) {
+          if (feedResponses.isEmpty) {
+            feedResponses.add(Completer()..complete(_page([userAFeed])));
+          } else {
+            feedResponses.add(Completer());
+          }
+          return feedResponses.last.future;
+        });
+
+        final cubit = build();
+        unawaited(cubit.openFeed());
+        async.flushMicrotasks();
+        expect(cubit.state.feed.data, [userAFeed]);
+
+        // Возврат в приложение → обновление ленты, ответа ещё нет.
+        foreground.setForeground(value: false);
+        async.flushMicrotasks();
+        foreground.setForeground(value: true);
+        async.flushMicrotasks();
+        expect(feedResponses, hasLength(2));
+
+        // Refresh не прошёл → выход, состояние сброшено.
+        auth.setState(const AuthState.unauthenticated());
+        async.flushMicrotasks();
+        expect(cubit.state.feed.data, isEmpty);
+
+        feedResponses.last.complete(
+          const Task.failure(
+            ApiException.unauthorized(message: 'Нужна авторизация'),
+          ),
+        );
+        async.flushMicrotasks();
+        expect(cubit.state.feed.data, isEmpty);
+        expect(cubit.state.feed.status, FeatureStatus.initial);
+
+        // Вход пользователем B: до загрузки его ленты данных A нет.
+        cubit.closeFeed();
+        auth.setState(const AuthState.authenticated());
+        async.flushMicrotasks();
+        expect(cubit.state.feed.data, isEmpty);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('ответы прошлой сессии (лента, счётчик) не применяются после '
+        'повторного входа', () {
+      fakeAsync((async) {
+        final countResponse = Completer<Task<int>>();
+        final feedResponse =
+            Completer<Task<DefaultPaginator<AppNotification>>>();
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) => countResponse.future);
+        when(
+          () => repo.getNotifications(limit: any(named: 'limit')),
+        ).thenAnswer((_) => feedResponse.future);
+
+        final cubit = build();
+        unawaited(cubit.openFeed());
+        async.flushMicrotasks();
+
+        cubit.closeFeed();
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) async => const Task<int>.success(1));
+        auth
+          ..setState(const AuthState.unauthenticated())
+          ..setState(const AuthState.authenticated());
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 1);
+
+        // Запоздавшие ответы сессии пользователя A.
+        countResponse.complete(const Task<int>.success(7));
+        feedResponse.complete(_page([_notification(id: 'a1')]));
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 1);
+        expect(cubit.state.feed.data, isEmpty);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
     test('close останавливает опрос и освобождает источник', () {
       fakeAsync((async) {
         final cubit = build();

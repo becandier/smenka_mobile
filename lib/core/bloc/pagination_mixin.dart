@@ -15,6 +15,8 @@ mixin PaginationMixin<S> on Cubit<S> {
   /// [fetch] - функция загрузки данных с сервера
   /// [isRefresh] - true для перезагрузки, false для подгрузки
   /// [onExtraSuccess] - дополнительный callback при успехе
+  /// [isStale] - проверяется после ответа: `true` — ответ устарел (например,
+  /// сменился пользователь) и в стейт не попадает
   Future<void> fetchPaginated<T>({
     required PaginatedSectionData<T> Function(S state) getSection,
     required S Function(S state, PaginatedSectionData<T> section) updateState,
@@ -22,6 +24,7 @@ mixin PaginationMixin<S> on Cubit<S> {
     fetch,
     bool isRefresh = true,
     void Function(List<T> newData)? onExtraSuccess,
+    bool Function()? isStale,
   }) async {
     final section = getSection(state);
 
@@ -42,6 +45,9 @@ mixin PaginationMixin<S> on Cubit<S> {
     );
 
     final result = await fetch(page, section.perPage);
+    // Ниже эмитится `section`, захваченная до запроса, — для устаревшего
+    // ответа это были бы чужие данные.
+    if (isStale?.call() ?? false) return;
 
     switch (result) {
       case TaskSuccess(:final data):

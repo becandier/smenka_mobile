@@ -59,11 +59,18 @@ class NotificationsCubit extends Cubit<NotificationsState>
   /// Лента обновляется при возврате в приложение, только если она открыта.
   int _openFeeds = 0;
 
-  /// Поколение счётчика: растёт при каждом локальном изменении
-  /// (`read`/`read-all`/сброс при выходе). Ответ опроса, ушедшего до такого
-  /// изменения, отбрасывается — иначе бейдж на минуту «воскресил» бы только
-  /// что прочитанное уведомление.
+  /// Поколение счётчика: растёт до и после локального изменения
+  /// (`read`/`read-all`) и при смене сессии. Ответ опроса, начатого раньше,
+  /// отбрасывается: сервер мог уже учесть прочтение, и локальный декремент
+  /// поверх такого ответа посчитал бы уведомление дважды, а ответ до
+  /// прочтения на минуту «воскресил» бы его.
   int _unreadEpoch = 0;
+
+  /// Сессия авторизации: растёт при каждой смене состояния входа. Ответы
+  /// ленты, счётчика и read-операций, начатых в прошлой сессии, не
+  /// применяются — иначе ответ, пришедший после выхода (например, 401 при
+  /// обновлении ленты), вернул бы в состояние данные прошлого пользователя.
+  int _session = 0;
 
   bool get _shouldPoll =>
       _authNotifier.isAuthenticated && _foreground.isForeground;
@@ -89,21 +96,22 @@ class NotificationsCubit extends Cubit<NotificationsState>
     _pollTimer = null;
   }
 
+  /// Любая смена входа (выход, вход, в т.ч. другим пользователем) — новая
+  /// сессия: глобальный кубит переживает logout, поэтому состояние
+  /// сбрасывается, а запросы прошлой сессии отбрасываются по [_session].
   void _onAuthChanged() {
     if (isClosed) return;
-    if (!_authNotifier.isAuthenticated) {
-      // Выход из аккаунта: глобальный кубит переживает logout, поэтому
-      // данные прошлого пользователя не должны мелькнуть следующему.
-      _unreadEpoch++;
-      emit(const NotificationsState());
-    }
+    _session++;
+    _unreadEpoch++;
+    emit(const NotificationsState());
     _syncPolling();
   }
 
   Future<void> loadUnreadCount() async {
+    final session = _session;
     final epoch = _unreadEpoch;
     final result = await _repository.getUnreadCount();
-    if (isClosed || epoch != _unreadEpoch) return;
+    if (isClosed || session != _session || epoch != _unreadEpoch) return;
     result.fold(
       onSuccess: (count) => emit(state.copyWith(unreadCount: count)),
       // Сбой обновления счётчика не критичен — оставляем прежнее значение,
@@ -124,15 +132,19 @@ class NotificationsCubit extends Cubit<NotificationsState>
     if (_openFeeds > 0) _openFeeds--;
   }
 
-  Future<void> loadFeed({bool isRefresh = true}) => fetchPaginated(
-    getSection: (s) => s.feed,
-    updateState: (s, section) => s.copyWith(feed: section),
-    fetch: (page, perPage) => _repository.getNotifications(
-      limit: perPage,
-      offset: (page - 1) * perPage,
-    ),
-    isRefresh: isRefresh,
-  );
+  Future<void> loadFeed({bool isRefresh = true}) {
+    final session = _session;
+    return fetchPaginated(
+      getSection: (s) => s.feed,
+      updateState: (s, section) => s.copyWith(feed: section),
+      fetch: (page, perPage) => _repository.getNotifications(
+        limit: perPage,
+        offset: (page - 1) * perPage,
+      ),
+      isRefresh: isRefresh,
+      isStale: () => isClosed || session != _session,
+    );
+  }
 
   /// Помечает уведомление прочитанным (по тапу) и синхронно обновляет ленту
   /// + бейдж, если уведомление было непрочитанным.
@@ -143,10 +155,16 @@ class NotificationsCubit extends Cubit<NotificationsState>
       return;
     }
 
+    final session = _session;
+    // До запроса: опрос, ушедший раньше, может вернуть уже уменьшенный
+    // сервером счётчик, и декремент ниже посчитал бы прочтение дважды.
+    if (wasUnread) _unreadEpoch++;
     final result = await _repository.markRead(notificationId);
-    if (isClosed) return;
+    if (isClosed || session != _session) return;
     result.fold(
       onSuccess: (updated) {
+        // После: опрос, начатый пока шло прочтение, мог застать сервер до
+        // него.
         if (wasUnread) _unreadEpoch++;
         final data = [
           for (final n in state.feed.data)
@@ -172,8 +190,10 @@ class NotificationsCubit extends Cubit<NotificationsState>
     if (state.markingAllRead) return;
     emit(state.copyWith(markingAllRead: true));
 
+    final session = _session;
+    _unreadEpoch++;
     final result = await _repository.markAllRead();
-    if (isClosed) return;
+    if (isClosed || session != _session) return;
     result.fold(
       onSuccess: (_) {
         _unreadEpoch++;
