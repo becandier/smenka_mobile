@@ -33,6 +33,12 @@ void main() {
   late StreamController<String?> sessionEnded;
   String? userId;
 
+  /// Пользователь сессии в общем хранилище (другие вкладки).
+  String? sharedUserId;
+
+  /// Ответы `confirmSession` по очереди; пусто — сессия жива.
+  late List<bool> sessionChecks;
+
   setUpAll(() => registerFallbackValue(PushDevicePlatform.web));
 
   setUp(() async {
@@ -50,6 +56,18 @@ void main() {
     when(
       () => authRepository.sessionEnded,
     ).thenAnswer((_) => sessionEnded.stream);
+    sharedUserId = null;
+    sessionChecks = [];
+    when(
+      () => authRepository.sharedSessionUserId(),
+    ).thenAnswer((_) async => sharedUserId);
+    when(() => authRepository.confirmSession()).thenAnswer((_) async {
+      if (sessionChecks.isEmpty) return true;
+      final live = sessionChecks.removeAt(0);
+      // Как AuthRepositoryImpl: устаревшая вкладка выходит.
+      if (!live) authNotifier.setState(const AuthState.unauthenticated());
+      return live;
+    });
     platform = FakeWebPushPlatform();
     foreground = FakeAppForeground();
     when(() => repository.getConfig()).thenAnswer(
@@ -391,6 +409,68 @@ void main() {
       expect(platform.deleteTokenCalls, 0);
       expect(storage.deviceUserId, _userB);
       expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+  });
+
+  group('устаревшая вкладка не действует от имени своей сессии', () {
+    test('в другой вкладке вошёл другой пользователь → регистрации нет, '
+        'вкладка выходит', () async {
+      sessionChecks = [false];
+      final cubit = build();
+      await settle();
+
+      expect(platform.getTokenCalls, 0);
+      expect(authNotifier.isAuthenticated, isFalse);
+      expect(storage.hasDevice, isFalse);
+      await cubit.close();
+    });
+
+    test(
+      'сменился, пока шёл getToken → POST /push/devices не уходит',
+      () async {
+        sessionChecks = [true, false];
+        final cubit = build();
+        await settle();
+
+        expect(platform.getTokenCalls, 1);
+        verifyNever(
+          () => repository.registerDevice(
+            token: any(named: 'token'),
+            platform: any(named: 'platform'),
+            userAgent: any(named: 'userAgent'),
+          ),
+        );
+        await cubit.close();
+      },
+    );
+
+    test('выключение из устаревшей вкладки → чужое устройство не '
+        'удаляется', () async {
+      final cubit = build();
+      await settle();
+      await storage.saveDevice(id: 'device-b', token: 'fcm-b', userId: _userB);
+      sessionChecks = [false];
+
+      final error = await cubit.disable();
+
+      expect(error, isNull);
+      verifyNever(() => repository.deleteDevice(any()));
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceId, 'device-b');
+      expect(storage.isDisabledFor(_userA), isFalse);
+      await cubit.close();
+    });
+
+    test('владелец снова в сессии браузера → отписки нет', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      sharedUserId = _userA;
+      authNotifier.setState(const AuthState.unauthenticated());
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceId, 'device-1');
       await cubit.close();
     });
   });

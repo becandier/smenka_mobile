@@ -156,6 +156,44 @@ void main() {
     });
   });
 
+  group('confirmSession (web_push: устаревшая вкладка)', () {
+    test('в хранилище та же сессия → true, вкладка остаётся', () async {
+      expect(await repository.confirmSession(), isTrue);
+      expect(authNotifier.isAuthenticated, isTrue);
+    });
+
+    test('другая вкладка ротировала пару того же пользователя → true, '
+        'пара подхвачена', () async {
+      localStorage
+        ..[_accessKey] = x2
+        ..[_refreshKey] = r2;
+
+      expect(await repository.confirmSession(), isTrue);
+      expect(tokens.accessToken, x2);
+    });
+
+    test('в другой вкладке вошёл другой пользователь → false, вкладка '
+        'выходит, его пара цела', () async {
+      localStorage
+        ..[_accessKey] = y1
+        ..[_refreshKey] = ry;
+
+      expect(await repository.confirmSession(), isFalse);
+      expect(authNotifier.isAuthenticated, isFalse);
+      expect(tokens.hasTokens, isFalse);
+      expect(localStorage, {_accessKey: y1, _refreshKey: ry});
+      expect(await repository.sharedSessionUserId(), 'user-y');
+    });
+
+    test('в другой вкладке вышли → false, вкладка выходит', () async {
+      localStorage.clear();
+
+      expect(await repository.confirmSession(), isFalse);
+      expect(authNotifier.isAuthenticated, isFalse);
+      expect(await repository.sharedSessionUserId(), isNull);
+    });
+  });
+
   group('logout и web push', () {
     setUp(() {
       when(

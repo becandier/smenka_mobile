@@ -65,6 +65,7 @@ void main() {
     when(
       () => authRepository.sessionEnded,
     ).thenAnswer((_) => const Stream<String?>.empty());
+    when(authRepository.confirmSession).thenAnswer((_) async => true);
     final cubit = PushCubit(
       repository: repository,
       storage: storage,

@@ -488,6 +488,32 @@ void main() {
         expect(storage.hasTokens, isFalse);
       });
 
+      test('readStoredSubject ждёт свои мутации: после выхода — null, а не '
+          'стираемая пара', () async {
+        final storage = await openTab();
+        final save = storage.saveTokens(accessToken: x2, refreshToken: r2);
+        await writeStarted.future;
+        final clear = storage.clearTokens();
+
+        final subject = storage.readStoredSubject();
+        writeGate.complete();
+        await save;
+        await clear;
+
+        expect(await subject, isNull);
+        expect(await openTab().then((tab) => tab.readStoredSubject()), isNull);
+      });
+
+      test('readStoredSubject: sub пары в хранилище, кэш не меняет', () async {
+        final storage = await openTab();
+        store
+          ..[_accessKey] = testJwt('user-y', '1')
+          ..[_refreshKey] = testJwt('user-y', 'r1');
+
+        expect(await storage.readStoredSubject(), 'user-y');
+        expect(storage.accessToken, x1);
+      });
+
       test('пока мутация идёт, reload не трогает кэш', () async {
         final storage = await openTab();
 

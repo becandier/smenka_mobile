@@ -225,6 +225,12 @@ class PushCubit extends Cubit<PushState> {
             owner != departedUserId) {
           return;
         }
+        // Владелец снова в сессии браузера (вошёл в другой вкладке) —
+        // устройство его, отписывать нельзя.
+        final liveUserId = await _authRepository.sharedSessionUserId();
+        if (liveUserId != null && (owner == null || owner == liveUserId)) {
+          return;
+        }
         if (await _deleteToken()) {
           await _storage.clearDevice();
         } else {
@@ -393,7 +399,7 @@ class PushCubit extends Cubit<PushState> {
   Future<ApiException?> _disableExclusive(int session) async {
     // Устройство могли зарегистрировать заново в другой вкладке.
     await _storage.reload();
-    if (_isStale(session)) return null;
+    if (_isStale(session) || !await _isSessionLive(session)) return null;
     final deviceId = _storage.deviceId;
     if (deviceId != null) {
       final result = await _repository.deleteDevice(deviceId);
@@ -463,6 +469,7 @@ class PushCubit extends Cubit<PushState> {
         );
         return null;
       }
+      if (!await _isSessionLive(session)) return null;
       final String token;
       try {
         token = await _platform
@@ -474,7 +481,9 @@ class PushCubit extends Cubit<PushState> {
           code: tokenFailedCode,
         );
       }
-      if (_isStale(session)) return null;
+      // getToken мог идти секунды — за это время в другой вкладке мог войти
+      // другой пользователь.
+      if (_isStale(session) || !await _isSessionLive(session)) return null;
 
       final result = await _repository.registerDevice(
         token: token,
@@ -493,6 +502,15 @@ class PushCubit extends Cubit<PushState> {
           return _isStale(session) ? null : error;
       }
     });
+  }
+
+  /// Сессия вкладки всё ещё та, что в общем хранилище
+  /// (`AuthRepository.confirmSession`). Нет — вкладка устарела: в другой
+  /// вкладке вышли или вошёл другой пользователь. Регистрация или удаление
+  /// от её имени забрали бы подписку браузера у текущей сессии.
+  Future<bool> _isSessionLive(int session) async {
+    final live = await _authRepository.confirmSession();
+    return live && !_isStale(session);
   }
 
   Future<void> _saveDevice({

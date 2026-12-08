@@ -203,6 +203,16 @@ class AuthTokenStorage {
     return TokenReloadResult.synced;
   }
 
+  /// `sub` сессии в общем хранилище прямо сейчас (на web — `localStorage`
+  /// всех вкладок); `null` — сессии нет. Сначала дожидается своих мутаций в
+  /// очереди: выход этой вкладки к ответу уже стёр пару. Кэш не меняет, сбой
+  /// чтения пробрасывает.
+  Future<String?> readStoredSubject() async {
+    await _pendingWrite;
+    final accessToken = await _secureStorage.read(key: _accessTokenKey);
+    return accessToken == null ? null : jwtSubject(accessToken);
+  }
+
   /// [token] выдан пользователю сессии вкладки: `sub` как у access из кэша.
   bool _isSessionUser(String token) {
     final sessionAccessToken = _accessToken;

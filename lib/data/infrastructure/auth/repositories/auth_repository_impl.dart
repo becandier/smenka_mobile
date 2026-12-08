@@ -50,6 +50,24 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
   Stream<String?> get sessionEnded => _tokenStorage.sessionEnded;
 
   @override
+  Future<String?> sharedSessionUserId() => _tokenStorage.readStoredSubject();
+
+  @override
+  Future<bool> confirmSession() async {
+    final generation = _tokenStorage.sessionGeneration;
+    final reload = await _tokenStorage.reload();
+    // Пока читали, сессию сменили выход или вход этой вкладки.
+    if (_tokenStorage.sessionGeneration != generation) return false;
+    if (reload != TokenReloadResult.foreignSession && _tokenStorage.hasTokens) {
+      return true;
+    }
+    // Не clearTokens: общее хранилище — уже чужое или пустое.
+    _tokenStorage.forgetSession();
+    _authNotifier.setState(const AuthState.unauthenticated());
+    return false;
+  }
+
+  @override
   String? get currentUserId {
     final accessToken = _tokenStorage.accessToken;
     return accessToken == null ? null : jwtSubject(accessToken);
