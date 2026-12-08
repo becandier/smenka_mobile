@@ -35,6 +35,21 @@ void main() {
     expect(storage.isDisabledFor('user-a'), isTrue);
   });
 
+  test('пометка «нужна отписка» снимается записью и очисткой '
+      'устройства', () async {
+    await storage.saveDevice(id: 'device-1', token: 'fcm', userId: 'user-a');
+    await storage.markRevokePending();
+    expect(storage.isRevokePending, isTrue);
+
+    await storage.saveDevice(id: 'device-2', token: 'fcm-2', userId: 'user-b');
+    expect(storage.isRevokePending, isFalse);
+
+    await storage.markRevokePending();
+    await storage.clearDevice();
+    expect(storage.isRevokePending, isFalse);
+    expect(storage.hasDevice, isFalse);
+  });
+
   test('без userId флаг не сохраняется', () async {
     await storage.setDisabledFor(null, disabled: true);
 

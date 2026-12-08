@@ -22,6 +22,15 @@ class PushDeviceStorage {
   /// Пользователь (`sub` JWT), за которым зарегистрировано устройство.
   String? get deviceUserId => _prefs.getString(PrefsKeys.pushDeviceUserId);
 
+  /// Устройство надо отписать: сессия его пользователя кончилась, а
+  /// `deleteToken` не удался. Пока пометка стоит, браузер ещё получает push
+  /// этого пользователя.
+  bool get isRevokePending =>
+      _prefs.getBool(PrefsKeys.pushDeviceRevokePending) ?? false;
+
+  /// Есть запись об устройстве (хотя бы id или токен).
+  bool get hasDevice => deviceId != null || token != null;
+
   /// Плашка «Включите уведомления» скрыта до этого момента (UTC).
   DateTime? get bannerSnoozedUntil {
     final millis = _prefs.getInt(PrefsKeys.pushBannerSnoozedUntil);
@@ -45,6 +54,7 @@ class PushDeviceStorage {
   }) async {
     await _prefs.setString(PrefsKeys.pushDeviceId, id);
     await _prefs.setString(PrefsKeys.pushDeviceToken, token);
+    await _prefs.remove(PrefsKeys.pushDeviceRevokePending);
     if (userId == null) {
       await _prefs.remove(PrefsKeys.pushDeviceUserId);
     } else {
@@ -56,7 +66,11 @@ class PushDeviceStorage {
     await _prefs.remove(PrefsKeys.pushDeviceId);
     await _prefs.remove(PrefsKeys.pushDeviceToken);
     await _prefs.remove(PrefsKeys.pushDeviceUserId);
+    await _prefs.remove(PrefsKeys.pushDeviceRevokePending);
   }
+
+  Future<void> markRevokePending() =>
+      _prefs.setBool(PrefsKeys.pushDeviceRevokePending, true);
 
   /// Без [userId] (не разобрать `sub`) флаг не сохраняется.
   Future<void> setDisabledFor(String? userId, {required bool disabled}) async {

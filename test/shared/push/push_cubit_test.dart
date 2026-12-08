@@ -395,6 +395,68 @@ void main() {
     });
   });
 
+  group('отписка без сети — запись остаётся до успешного повтора', () {
+    test(
+      'deleteToken упал при выходе → запись с владельцем и пометкой',
+      () async {
+        final cubit = build();
+        await settle();
+        platform.deleteTokenError = Exception('offline');
+
+        endBrowserSession();
+        await settle();
+
+        expect(platform.deleteTokenCalls, 1);
+        expect(storage.deviceId, 'device-1');
+        expect(storage.deviceUserId, _userA);
+        expect(storage.isRevokePending, isTrue);
+        await cubit.close();
+      },
+    );
+
+    test('запуск без сессии → повтор отписки, запись стёрта', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      await storage.markRevokePending();
+      authNotifier.setState(const AuthState.unauthenticated());
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.hasDevice, isFalse);
+      expect(storage.isRevokePending, isFalse);
+      await cubit.close();
+    });
+
+    test('вход другого пользователя → сначала повтор отписки, затем '
+        'регистрация', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      await storage.markRevokePending();
+      userId = _userB;
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(platform.getTokenCalls, 1);
+      expect(storage.deviceUserId, _userB);
+      expect(storage.isRevokePending, isFalse);
+      expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+
+    test('повтор снова без сети → пометка остаётся', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      await storage.markRevokePending();
+      platform.deleteTokenError = Exception('offline');
+      authNotifier.setState(const AuthState.unauthenticated());
+      final cubit = build();
+      await settle();
+
+      expect(storage.deviceId, 'device-1');
+      expect(storage.isRevokePending, isTrue);
+      await cubit.close();
+    });
+  });
+
   group('зависший браузер не держит блокировку и переключатель', () {
     const timeout = Duration(milliseconds: 30);
 

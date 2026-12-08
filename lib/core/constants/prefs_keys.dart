@@ -15,6 +15,10 @@ class PrefsKeys {
   static const String pushDeviceToken = 'push_device_token';
   static const String pushDeviceUserId = 'push_device_user_id';
 
+  /// Отписать устройство при выходе не удалось (`deleteToken` упал, нет
+  /// сети): запись остаётся до успешного повтора.
+  static const String pushDeviceRevokePending = 'push_device_revoke_pending';
+
   /// Кто из пользователей выключил push на этом устройстве в профиле: JSON
   /// `{userId: true}`, `userId` — `sub` JWT. Автоматической регистрации для
   /// них нет. Выход флаг не сбрасывает.

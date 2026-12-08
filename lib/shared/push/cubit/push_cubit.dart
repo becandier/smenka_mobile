@@ -129,7 +129,7 @@ class PushCubit extends Cubit<PushState> {
       _startBootstrap();
     } else if (_authNotifier.state is AuthStateUnauthenticated) {
       // Сессии в браузере нет, а устройство осталось: она закончилась без
-      // приложения или очистка не завершилась.
+      // приложения или отписка не удалась (повтор).
       unawaited(_forgetDevice(null));
     }
   }
@@ -207,25 +207,33 @@ class PushCubit extends Cubit<PushState> {
   /// `UNREGISTERED` при первой отправке. Следующий вход зарегистрирует
   /// устройство с новым токеном.
   ///
+  /// Запись стирается только после успешного `deleteToken`: без сети она
+  /// остаётся с владельцем и пометкой «нужна отписка», и отписку повторят
+  /// запуск без сессии ([_init]) и вход ([_bootstrap]). Иначе браузер без
+  /// входа или под другим пользователем показывал бы push вышедшего.
+  ///
   /// Под блокировкой регистрации: устройство, записанное за другим
   /// пользователем, не трогаем.
   Future<void> _forgetDevice(String? departedUserId) async {
     try {
       await _platform.runExclusive(() async {
         await _storage.reload();
-        if (_storage.deviceId == null && _storage.token == null) return;
+        if (!_storage.hasDevice) return;
         final owner = _storage.deviceUserId;
         if (owner != null &&
             departedUserId != null &&
             owner != departedUserId) {
           return;
         }
-        await _deleteToken();
-        await _storage.clearDevice();
+        if (await _deleteToken()) {
+          await _storage.clearDevice();
+        } else {
+          await _storage.markRevokePending();
+        }
       });
     } on Object {
-      // Хранилище или блокировка недоступны — устройство вычистит
-      // следующий выход.
+      // Хранилище или блокировка недоступны — запись осталась, отписку
+      // повторит следующий запуск или вход.
     }
   }
 
@@ -266,6 +274,12 @@ class PushCubit extends Cubit<PushState> {
         isBannerSnoozed: _isBannerSnoozed(),
       ),
     );
+    // Отписка устройства прежней сессии не удалась (не было сети) — повтор
+    // до регистрации: та получит уже новый токен.
+    if (_storage.isRevokePending) {
+      await _forgetDevice(_storage.deviceUserId);
+      if (_isStale(session)) return;
+    }
     if (state.canAutoRegister) {
       await _register(session);
       return;
