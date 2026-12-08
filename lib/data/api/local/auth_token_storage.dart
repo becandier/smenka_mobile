@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smenka_mobile/core/utils/jwt_subject.dart';
@@ -71,6 +73,16 @@ class AuthTokenStorage {
   int _cacheVersion = 0;
 
   int _sessionGeneration = 0;
+
+  final StreamController<String?> _sessionEnded =
+      StreamController<String?>.broadcast();
+
+  /// Сессия закончилась во всём браузере — пара стёрта из общего хранилища:
+  /// [clearTokens] (выход, сбой refresh) или [removeStalePair] (отложенная
+  /// очистка мёртвой пары). Значение — `sub` стёртой сессии, `null` — не
+  /// разобрать. [forgetSession] (сессию забыла только эта вкладка) событий
+  /// не шлёт: в хранилище живая пара другой вкладки или чужая сессия.
+  Stream<String?> get sessionEnded => _sessionEnded.stream;
 
   /// Поколение сессии вкладки: растёт при входе ([beginSession]), выходе
   /// ([clearTokens]) и сбросе чужой сессии ([forgetSession]), но не при
@@ -230,6 +242,8 @@ class AuthTokenStorage {
   /// Выход: кэш чистится и [sessionGeneration] сдвигается сразу, ключи
   /// удаляются из secure storage после идущей записи.
   Future<void> clearTokens() {
+    final accessToken = _accessToken;
+    _sessionEnded.add(accessToken == null ? null : jwtSubject(accessToken));
     _sessionGeneration++;
     _cacheVersion++;
     _accessToken = null;
@@ -272,6 +286,7 @@ class AuthTokenStorage {
       }
       await _secureStorage.delete(key: _accessTokenKey);
       await _secureStorage.delete(key: _refreshTokenKey);
+      _sessionEnded.add(jwtSubject(refreshToken));
     });
   }
 

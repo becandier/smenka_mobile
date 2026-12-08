@@ -12,13 +12,17 @@ import 'package:smenka_mobile/core/network/api_response_interceptor.dart';
 import 'package:smenka_mobile/core/network/auth_interceptor.dart';
 import 'package:smenka_mobile/core/network/dio_errors_interception.dart';
 import 'package:smenka_mobile/core/network/dio_headers_intercaption.dart';
+import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
 import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
 import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
+import 'package:smenka_mobile/data/domain/push/_push.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasource.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/repositories/auth_repository_impl.dart';
+import 'package:smenka_mobile/shared/push/_push.dart';
 
+import '../../support/fake_app_foreground.dart';
 import '../../support/fake_web_push_platform.dart';
 import '../../support/test_jwt.dart';
 
@@ -30,6 +34,8 @@ import '../../support/test_jwt.dart';
 class _MockSecureStorage extends Mock implements FlutterSecureStorage {}
 
 class _MockAuthDataSource extends Mock implements AuthDataSource {}
+
+class _MockPushRepository extends Mock implements PushRepository {}
 
 const _accessKey = 'auth_access_token';
 const _refreshKey = 'auth_refresh_token';
@@ -179,6 +185,53 @@ void main() {
     } on DioException catch (e) {
       return e;
     }
+  }
+
+  /// web push вкладки (`web_push`): `PushCubit` поверх настоящего
+  /// [AuthRepositoryImpl] и общего `localStorage`; устройство `device-1`
+  /// записано за `user-x`. Регистраций нет (сервер push выключил) — тест
+  /// видит только отписку.
+  Future<
+    ({
+      AuthRepositoryImpl auth,
+      _MockAuthDataSource dataSource,
+      FakeWebPushPlatform platform,
+      PushDeviceStorage devices,
+    })
+  >
+  openPush({AuthTokenStorage? tabTokens, AuthStateNotifier? tabAuth}) async {
+    final devices = PushDeviceStorage(
+      prefs: await SharedPreferences.getInstance(),
+    );
+    await devices.saveDevice(id: 'device-1', token: 'fcm-1', userId: 'user-x');
+    final platform = FakeWebPushPlatform();
+    final dataSource = _MockAuthDataSource();
+    final auth = AuthRepositoryImpl(
+      dataSource: dataSource,
+      tokenStorage: tabTokens ?? tokens,
+      authNotifier: tabAuth ?? authNotifier,
+      pushDeviceStorage: devices,
+      pushPlatform: platform,
+    );
+    final pushRepository = _MockPushRepository();
+    when(
+      pushRepository.getConfig,
+    ).thenAnswer((_) async => const Task.success(PushConfig(enabled: false)));
+    final cubit = PushCubit(
+      repository: pushRepository,
+      storage: devices,
+      authRepository: auth,
+      platform: platform,
+      foreground: FakeAppForeground(),
+    );
+    addTearDown(cubit.close);
+    await pumpEventQueue();
+    return (
+      auth: auth,
+      dataSource: dataSource,
+      platform: platform,
+      devices: devices,
+    );
   }
 
   ApiException? apiError(Object? result) => switch (result) {
@@ -545,6 +598,7 @@ void main() {
     await tabB.init();
     final authB = AuthStateNotifier()
       ..setState(const AuthState.authenticated());
+    final pushB = await openPush(tabTokens: tabB, tabAuth: authB);
     final aRefreshArrived = Completer<void>();
     final releaseA = Completer<void>();
     var r1Used = false;
@@ -597,5 +651,60 @@ void main() {
 
     await Future<void>.delayed(grace * 3);
     expect(localStorage, {_accessKey: x2, _refreshKey: r2});
+    // web_push: сессия в браузере жива (её ведёт A) — проигравшая вкладка
+    // подписку и устройство не трогает.
+    expect(pushB.platform.deleteTokenCalls, 0);
+    expect(pushB.devices.deviceId, 'device-1');
+    expect(pushB.devices.token, 'fcm-1');
+  });
+
+  group('web push: отписка — по концу сессии в браузере', () {
+    test('refresh отозван, пара в хранилище мёртвая → вкладка выходит сразу, '
+        'отписка — при отложенной очистке пары', () async {
+      final push = await openPush();
+      const grace = Duration(milliseconds: 100);
+      final adapter = _ScriptedAdapter(
+        (options) => _error(401, 'INVALID_TOKEN'),
+      );
+
+      final result = await send(
+        buildDio(adapter, stalePairGrace: grace).get<dynamic>('/shifts'),
+      );
+      await pumpEventQueue();
+
+      expect(apiError(result), isA<UnauthorizedException>());
+      expect(authNotifier.isAuthenticated, isFalse);
+      // Пара ещё в хранилище: её могла ротировать другая вкладка.
+      expect(localStorage, {_accessKey: x1, _refreshKey: r1});
+      expect(push.platform.deleteTokenCalls, 0);
+      expect(push.devices.deviceId, 'device-1');
+
+      await Future<void>.delayed(grace * 3);
+
+      expect(localStorage, isEmpty);
+      expect(push.platform.deleteTokenCalls, 1);
+      expect(push.devices.deviceId, isNull);
+      expect(push.devices.token, isNull);
+    });
+
+    test('явный выход → push_token серверу, отписка и очистка '
+        'устройства', () async {
+      final push = await openPush();
+      when(
+        () => push.dataSource.logout(
+          refreshToken: any(named: 'refreshToken'),
+          pushToken: any(named: 'pushToken'),
+        ),
+      ).thenAnswer((_) async {});
+
+      await push.auth.logout();
+      await pumpEventQueue();
+
+      verify(
+        () => push.dataSource.logout(refreshToken: r1, pushToken: 'fcm-1'),
+      ).called(1);
+      expect(push.platform.deleteTokenCalls, 1);
+      expect(push.devices.deviceId, isNull);
+    });
   });
 }

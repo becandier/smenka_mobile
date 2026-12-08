@@ -47,6 +47,9 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
   AuthStateNotifier get authNotifier => _authNotifier;
 
   @override
+  Stream<String?> get sessionEnded => _tokenStorage.sessionEnded;
+
+  @override
   String? get currentUserId {
     final accessToken = _tokenStorage.accessToken;
     return accessToken == null ? null : jwtSubject(accessToken);
@@ -218,8 +221,9 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
   /// FCM-токен устройства для `POST /auth/logout`. Читается под
   /// блокировкой регистрации: если регистрация уже идёт (в этой или другой
   /// вкладке), выход ждёт её не дольше [_pushTokenWait]. Не дождался или
-  /// устройства нет — без `push_token`: при выходе `PushCubit` всё равно
-  /// отпишет браузер, и сервер удалит устройство по `UNREGISTERED`.
+  /// устройства нет — без `push_token`: по концу сессии в браузере
+  /// ([sessionEnded]) `PushCubit` всё равно отпишет браузер, и сервер удалит
+  /// устройство по `UNREGISTERED`.
   ///
   /// Устройство, записанное за другим пользователем (вошёл в другой
   /// вкладке), не наше — его токен не передаём.

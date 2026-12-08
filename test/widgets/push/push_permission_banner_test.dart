@@ -18,6 +18,8 @@ import '../../support/fake_web_push_platform.dart';
 
 class _MockPushRepository extends Mock implements PushRepository {}
 
+class _MockAuthRepository extends Mock implements AuthRepository {}
+
 void main() {
   late AppLocalizations l10n;
   late _MockPushRepository repository;
@@ -55,12 +57,18 @@ void main() {
     WidgetTester tester, {
     VoidCallback? onShowInstallGuide,
   }) async {
+    final authRepository = _MockAuthRepository();
+    when(() => authRepository.authNotifier).thenReturn(
+      AuthStateNotifier()..setState(const AuthState.authenticated()),
+    );
+    when(() => authRepository.currentUserId).thenReturn('user-a');
+    when(
+      () => authRepository.sessionEnded,
+    ).thenAnswer((_) => const Stream<String?>.empty());
     final cubit = PushCubit(
       repository: repository,
       storage: storage,
-      authNotifier: AuthStateNotifier()
-        ..setState(const AuthState.authenticated()),
-      currentUserId: () => 'user-a',
+      authRepository: authRepository,
       platform: platform,
       foreground: FakeAppForeground(),
     );

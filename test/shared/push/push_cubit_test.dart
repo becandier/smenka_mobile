@@ -16,6 +16,8 @@ import '../../support/fake_web_push_platform.dart';
 
 class _MockPushRepository extends Mock implements PushRepository {}
 
+class _MockAuthRepository extends Mock implements AuthRepository {}
+
 const _vapid = 'vapid-public-key';
 const _userA = 'user-a';
 const _userB = 'user-b';
@@ -27,6 +29,8 @@ void main() {
   late AuthStateNotifier authNotifier;
   late FakeWebPushPlatform platform;
   late FakeAppForeground foreground;
+  late _MockAuthRepository authRepository;
+  late StreamController<String?> sessionEnded;
   String? userId;
 
   setUpAll(() => registerFallbackValue(PushDevicePlatform.web));
@@ -38,6 +42,14 @@ void main() {
     repository = _MockPushRepository();
     authNotifier = AuthStateNotifier()
       ..setState(const AuthState.authenticated());
+    sessionEnded = StreamController<String?>.broadcast();
+    addTearDown(sessionEnded.close);
+    authRepository = _MockAuthRepository();
+    when(() => authRepository.authNotifier).thenReturn(authNotifier);
+    when(() => authRepository.currentUserId).thenAnswer((_) => userId);
+    when(
+      () => authRepository.sessionEnded,
+    ).thenAnswer((_) => sessionEnded.stream);
     platform = FakeWebPushPlatform();
     foreground = FakeAppForeground();
     when(() => repository.getConfig()).thenAnswer(
@@ -56,8 +68,7 @@ void main() {
   PushCubit build({DateTime Function()? now}) => PushCubit(
     repository: repository,
     storage: storage,
-    authNotifier: authNotifier,
-    currentUserId: () => userId,
+    authRepository: authRepository,
     platform: platform,
     foreground: foreground,
     now: now,
@@ -65,6 +76,13 @@ void main() {
 
   /// Дать отработать цепочке `_bootstrap` (несколько await подряд).
   Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+  /// Сессия закончилась во всём браузере (`clearTokens`, отложенная очистка
+  /// мёртвой пары): событие, затем выход вкладки — как в `AuthTokenStorage`.
+  void endBrowserSession([String? user = _userA]) {
+    sessionEnded.add(user);
+    authNotifier.setState(const AuthState.unauthenticated());
+  }
 
   group('регистрация устройства', () {
     test(
@@ -260,7 +278,7 @@ void main() {
       await settle();
 
       expect(storage.deviceUserId, _userB);
-      // Браузер выдаёт новый токен после отписки при выходе; фейк — тот же.
+      // Тот же токен: сервер переносит устройство на новый аккаунт.
       verify(
         () => repository.registerDevice(
           token: 'fcm-token-1',
@@ -273,16 +291,15 @@ void main() {
     });
   });
 
-  group('выход: устройство не остаётся за вышедшим', () {
-    test('любой выход (по кнопке или вынужденный) отписывает браузер и '
-        'стирает устройство', () async {
+  group('выход: отписка — по концу сессии в браузере', () {
+    test('сессия в браузере закончилась (выход, сбой refresh, очистка '
+        'мёртвой пары) → браузер отписан, устройство стёрто', () async {
       final cubit = build();
       await settle();
       expect(storage.deviceUserId, _userA);
       final runsBefore = platform.exclusiveRuns;
 
-      // Вынужденный выход (refresh отклонён) — тот же переход состояния.
-      authNotifier.setState(const AuthState.unauthenticated());
+      endBrowserSession();
       await settle();
 
       expect(platform.deleteTokenCalls, 1);
@@ -294,13 +311,28 @@ void main() {
       await cubit.close();
     });
 
+    test('вкладка забыла только свою сессию (forgetSession) → подписка и '
+        'устройство остаются', () async {
+      final cubit = build();
+      await settle();
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceId, 'device-1');
+      expect(storage.token, 'fcm-token-1');
+      expect(cubit.state.isRegistered, isFalse);
+      await cubit.close();
+    });
+
     test('устройство уже записано за другим пользователем (вход в другой '
         'вкладке) → не трогаем', () async {
       final cubit = build();
       await settle();
       await storage.saveDevice(id: 'device-b', token: 'fcm-b', userId: _userB);
 
-      authNotifier.setState(const AuthState.unauthenticated());
+      endBrowserSession();
       await settle();
 
       expect(platform.deleteTokenCalls, 0);
@@ -324,10 +356,37 @@ void main() {
       final cubit = build();
       await settle();
 
-      authNotifier.setState(const AuthState.unauthenticated());
+      endBrowserSession();
       await settle();
 
       expect(platform.deleteTokenCalls, 0);
+      await cubit.close();
+    });
+
+    test('вошёл пользователь, выключивший push, а устройство — за прежним '
+        '→ отписка', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      await storage.setDisabledFor(_userB, disabled: true);
+      userId = _userB;
+      final cubit = build();
+      await settle();
+
+      expect(platform.getTokenCalls, 0);
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, isNull);
+      await cubit.close();
+    });
+
+    test('вошёл другой пользователь с push → устройство переходит к нему '
+        'регистрацией, без отписки', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      userId = _userB;
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceUserId, _userB);
+      expect(cubit.state.isRegistered, isTrue);
       await cubit.close();
     });
   });
@@ -367,7 +426,31 @@ void main() {
   });
 
   group('гонки вкладок и сессий', () {
-    test('вышли, пока шла запись устройства → браузер отписан', () async {
+    test('сессия в браузере закончилась, пока шла запись устройства → '
+        'браузер отписан', () async {
+      when(
+        () => repository.registerDevice(
+          token: any(named: 'token'),
+          platform: any(named: 'platform'),
+          userAgent: any(named: 'userAgent'),
+        ),
+      ).thenAnswer((_) async {
+        endBrowserSession();
+        await settle();
+        return Task.success(_device);
+      });
+      final cubit = build();
+      await settle();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, isNull);
+      expect(cubit.state.isRegistered, isFalse);
+      await cubit.close();
+    });
+
+    test('вкладка вышла одна, пока шла запись устройства → устройство '
+        'записано, подписка жива', () async {
       when(
         () => repository.registerDevice(
           token: any(named: 'token'),
@@ -381,8 +464,9 @@ void main() {
       final cubit = build();
       await settle();
 
-      expect(platform.deleteTokenCalls, 1);
-      expect(storage.deviceId, isNull);
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceId, 'device-1');
+      expect(storage.deviceUserId, _userA);
       expect(cubit.state.isRegistered, isFalse);
       await cubit.close();
     });

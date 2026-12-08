@@ -529,6 +529,19 @@ void main() {
           expect(store, isEmpty);
         });
 
+        test('стёртая мёртвая пара — конец сессии в браузере: событие с её '
+            'sub', () async {
+          final storage = await openTab();
+          final ended = <String?>[];
+          final subscription = storage.sessionEnded.listen(ended.add);
+          addTearDown(subscription.cancel);
+
+          await storage.removeStalePair(accessToken: x1, refreshToken: r1);
+          await pumpEventQueue();
+
+          expect(ended, ['user-x']);
+        });
+
         test('пару, записанную за это время другой вкладкой, не '
             'трогает', () async {
           final storage = await openTab();
@@ -536,9 +549,15 @@ void main() {
             ..[_accessKey] = x2
             ..[_refreshKey] = r2;
 
+          final ended = <String?>[];
+          final subscription = storage.sessionEnded.listen(ended.add);
+          addTearDown(subscription.cancel);
+
           await storage.removeStalePair(accessToken: x1, refreshToken: r1);
+          await pumpEventQueue();
 
           expect(store, {_accessKey: x2, _refreshKey: r2});
+          expect(ended, isEmpty);
         });
       });
     });
@@ -573,6 +592,27 @@ void main() {
         expect(storage.refreshToken, 'R');
         verify(() => secure.write(key: _accessKey, value: 'A')).called(1);
         verify(() => secure.write(key: _refreshKey, value: 'R')).called(1);
+      });
+
+      test('конец сессии в браузере: clearTokens шлёт sub, forgetSession — '
+          'нет', () async {
+        final (storage, _) = await buildStorage({});
+        await storage.init();
+        final ended = <String?>[];
+        final subscription = storage.sessionEnded.listen(ended.add);
+        addTearDown(subscription.cancel);
+        final access = testJwt('user-a', '1');
+        final refresh = testJwt('user-a', 'r1');
+
+        await storage.beginSession(accessToken: access, refreshToken: refresh);
+        storage.forgetSession();
+        await pumpEventQueue();
+        expect(ended, isEmpty);
+
+        await storage.beginSession(accessToken: access, refreshToken: refresh);
+        await storage.clearTokens();
+        await pumpEventQueue();
+        expect(ended, ['user-a']);
       });
 
       test('forgetSession чистит только кэш вкладки', () async {

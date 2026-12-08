@@ -241,8 +241,7 @@ class _SuccessAppState extends State<_SuccessApp> {
             create: (context) => PushCubit(
               repository: context.read<PushRepository>(),
               storage: PushDeviceStorage(prefs: widget.sharedPreferences),
-              authNotifier: widget.authNotifier,
-              currentUserId: () => widget.authRepository.currentUserId,
+              authRepository: widget.authRepository,
               platform: widget.webPushPlatform,
             ),
           ),
