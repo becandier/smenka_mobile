@@ -10,7 +10,17 @@ import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 /// - При неудачном обновлении переводит в состояние unauthenticated
 ///
 /// Использует QueuedInterceptor чтобы при нескольких одновременных 401
-/// только один запрос обновлял токен.
+/// только один запрос обновлял токен: следующие в очереди видят, что пара
+/// уже новая, и повторяются без refresh.
+///
+/// Несколько вкладок web (checklist_notifications, ревью): токены лежат в
+/// общем `localStorage`, а у каждой вкладки свой кэш [AuthTokenStorage].
+/// Вкладка A ротирует refresh R1→R2, сервер отзывает R1; вкладка B с R1 в
+/// памяти получила бы 401 на refresh и разлогинила бы все вкладки
+/// (`clearTokens` чистит общее хранилище). Поэтому перед refresh и перед
+/// разлогином пара перечитывается из хранилища ([AuthTokenStorage.reload]):
+/// если её уже обновили, запрос повторяется с сохранённым access без
+/// ротации и без выхода.
 class AuthInterceptor extends QueuedInterceptor {
   AuthInterceptor({
     required AuthTokenStorage tokenStorage,
@@ -60,29 +70,73 @@ class AuthInterceptor extends QueuedInterceptor {
       return handler.next(err);
     }
 
+    // Пара могла обновиться, пока запрос был в пути: другой вкладкой или
+    // предыдущим 401 из очереди этой вкладки. Тогда refresh не нужен —
+    // старый refresh-токен сервер уже отозвал.
+    final usedAccessToken = _bearerToken(err.requestOptions);
+    await _tokenStorage.reload();
+    final storedAccessToken = _tokenStorage.accessToken;
+    if (storedAccessToken != null && storedAccessToken != usedAccessToken) {
+      return _retry(err, handler, storedAccessToken);
+    }
+
     final refreshToken = _tokenStorage.refreshToken;
     if (refreshToken == null) {
       await _handleAuthFailure();
       return handler.next(err);
     }
 
+    final String newAccessToken;
     try {
       final tokens = await _refreshTokens(refreshToken);
       await _tokenStorage.saveTokens(
         accessToken: tokens.$1,
         refreshToken: tokens.$2,
       );
-
-      // Повторяем оригинальный запрос с новым токеном
-      final options = err.requestOptions;
-      options.headers['Authorization'] = 'Bearer ${tokens.$1}';
-      options.extra['_retried'] = true;
-      final response = await _dio.fetch<dynamic>(options);
-      return handler.resolve(response);
+      newAccessToken = tokens.$1;
     } catch (_) {
+      // Refresh отклонён. Прежде чем разлогинивать (а `clearTokens` на web
+      // разлогинит все вкладки), сверяемся: возможно, другая вкладка
+      // ротировала пару между нашим чтением и запросом.
+      await _tokenStorage.reload();
+      final latestAccessToken = _tokenStorage.accessToken;
+      if (_tokenStorage.refreshToken != refreshToken &&
+          latestAccessToken != null) {
+        return _retry(err, handler, latestAccessToken);
+      }
       await _handleAuthFailure();
       return handler.next(err);
     }
+
+    return _retry(err, handler, newAccessToken);
+  }
+
+  /// Повторяет исходный запрос с [accessToken]. Сбой повтора — ошибка самого
+  /// запроса, а не авторизации: она уходит дальше без разлогина.
+  Future<void> _retry(
+    DioException err,
+    ErrorInterceptorHandler handler,
+    String accessToken,
+  ) async {
+    final options = err.requestOptions;
+    options.headers['Authorization'] = 'Bearer $accessToken';
+    options.extra['_retried'] = true;
+    try {
+      final response = await _dio.fetch<dynamic>(options);
+      handler.resolve(response);
+    } on DioException catch (retryError) {
+      handler.next(retryError);
+    }
+  }
+
+  /// Access-токен, с которым ушёл запрос (см. [onRequest]).
+  static String? _bearerToken(RequestOptions options) {
+    final header = options.headers['Authorization'];
+    const prefix = 'Bearer ';
+    if (header is String && header.startsWith(prefix)) {
+      return header.substring(prefix.length);
+    }
+    return null;
   }
 
   /// Обновление токенов через отдельный Dio (без интерцепторов)

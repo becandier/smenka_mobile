@@ -32,6 +32,10 @@ class AuthTokenStorage {
   String? _refreshToken;
   bool _initialized = false;
 
+  /// Перенос legacy-токенов в secure storage не удался (см. [init]): пара
+  /// живёт только в кэше, перечитывать её из secure storage нельзя.
+  bool _legacyFallback = false;
+
   /// Access token из кэша или null
   String? get accessToken => _accessToken;
 
@@ -91,6 +95,29 @@ class AuthTokenStorage {
       // миграции при следующем старте.
       _accessToken = legacyAccess;
       _refreshToken = legacyRefresh;
+      _legacyFallback = true;
+    }
+  }
+
+  /// Перечитывает пару токенов из secure storage в кэш.
+  ///
+  /// На web secure storage — общий для всех вкладок `localStorage`, а кэш у
+  /// каждой вкладки свой. Другая вкладка могла уже ротировать refresh-токен
+  /// (сервер отзывает старый) или выйти из аккаунта — `AuthInterceptor`
+  /// сверяется с хранилищем перед refresh и перед разлогином. На native
+  /// хранилище у приложения одно, перечитывание ничего не меняет.
+  ///
+  /// Никогда не бросает: сбой чтения оставляет кэш как есть.
+  Future<void> reload() async {
+    if (_legacyFallback) return;
+    try {
+      final accessToken = await _secureStorage.read(key: _accessTokenKey);
+      final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+      _accessToken = accessToken;
+      _refreshToken = refreshToken;
+    } catch (_) {
+      // Кэш остаётся прежним: лучше повторить запрос со старой парой, чем
+      // разлогинить из-за разового отказа хранилища.
     }
   }
 
@@ -103,6 +130,8 @@ class AuthTokenStorage {
     _refreshToken = refreshToken;
     await _secureStorage.write(key: _accessTokenKey, value: accessToken);
     await _secureStorage.write(key: _refreshTokenKey, value: refreshToken);
+    // Пара записана в secure storage — дальше источник правды он.
+    _legacyFallback = false;
   }
 
   /// Очистить токены (кэш + secure storage)

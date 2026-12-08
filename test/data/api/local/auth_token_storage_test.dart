@@ -200,5 +200,67 @@ void main() {
 
       expect(storage.hasTokens, isFalse);
     });
+
+    // checklist_notifications, ревью №2: на web secure storage — общий для
+    // вкладок localStorage, кэш у вкладки свой.
+    group('reload', () {
+      test('подхватывает пару, записанную другой вкладкой', () async {
+        when(() => secure.read(key: _accessKey)).thenAnswer((_) async => 'A1');
+        when(() => secure.read(key: _refreshKey)).thenAnswer((_) async => 'R1');
+        final (storage, _) = await buildStorage({});
+        await storage.init();
+
+        when(() => secure.read(key: _accessKey)).thenAnswer((_) async => 'A2');
+        when(() => secure.read(key: _refreshKey)).thenAnswer((_) async => 'R2');
+        await storage.reload();
+
+        expect(storage.accessToken, 'A2');
+        expect(storage.refreshToken, 'R2');
+      });
+
+      test('другая вкладка вышла — кэш пуст', () async {
+        when(() => secure.read(key: _accessKey)).thenAnswer((_) async => 'A1');
+        when(() => secure.read(key: _refreshKey)).thenAnswer((_) async => 'R1');
+        final (storage, _) = await buildStorage({});
+        await storage.init();
+
+        when(() => secure.read(key: _accessKey)).thenAnswer((_) async => null);
+        when(() => secure.read(key: _refreshKey)).thenAnswer((_) async => null);
+        await storage.reload();
+
+        expect(storage.hasTokens, isFalse);
+      });
+
+      test('сбой чтения оставляет кэш', () async {
+        when(() => secure.read(key: _accessKey)).thenAnswer((_) async => 'A1');
+        when(() => secure.read(key: _refreshKey)).thenAnswer((_) async => 'R1');
+        final (storage, _) = await buildStorage({});
+        await storage.init();
+
+        when(
+          () => secure.read(key: _accessKey),
+        ).thenThrow(Exception('storage error'));
+        await storage.reload();
+
+        expect(storage.accessToken, 'A1');
+        expect(storage.refreshToken, 'R1');
+      });
+
+      test('legacy-фолбэк (перенос не удался) — кэш не затирается', () async {
+        when(
+          () => secure.write(key: _accessKey, value: 'legacyA'),
+        ).thenThrow(Exception('keystore unavailable'));
+        final (storage, _) = await buildStorage({
+          _accessKey: 'legacyA',
+          _refreshKey: 'legacyR',
+        });
+        await storage.init();
+
+        await storage.reload();
+
+        expect(storage.accessToken, 'legacyA');
+        expect(storage.refreshToken, 'legacyR');
+      });
+    });
   });
 }
