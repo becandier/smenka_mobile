@@ -28,19 +28,30 @@ class PushCubit extends Cubit<PushState> {
     required WebPushPlatformApi platform,
     AppForegroundSource? foreground,
     DateTime Function()? now,
+    Duration browserTimeout = defaultBrowserTimeout,
   }) : _repository = repository,
        _storage = storage,
        _authRepository = authRepository,
        _authNotifier = authRepository.authNotifier,
        _platform = platform,
        _now = now ?? DateTime.now,
+       _browserTimeout = browserTimeout,
        super(const PushState()) {
     _init(foreground);
   }
 
   /// Клиентский код ошибки: браузер не выдал FCM-токен (FCM недоступен,
-  /// сбой service worker, блокировка сети).
+  /// сбой service worker, блокировка сети, не ответил за
+  /// [defaultBrowserTimeout]).
   static const tokenFailedCode = 'PUSH_TOKEN_FAILED';
+
+  /// Клиентский код ошибки: выключение не дождалось идущей регистрации.
+  static const busyCode = 'PUSH_BUSY';
+
+  /// Сколько ждём браузер (`getToken`, `deleteToken`) и идущую регистрацию
+  /// при выключении. Зависший FCM иначе держал бы Web Lock всех вкладок, а
+  /// переключатель — в `isBusy`.
+  static const defaultBrowserTimeout = Duration(seconds: 20);
 
   /// Устройства уже нет на сервере (`DELETE /push/devices/{id}`): для
   /// выключения это успех.
@@ -55,6 +66,7 @@ class PushCubit extends Cubit<PushState> {
   final AuthStateNotifier _authNotifier;
   final WebPushPlatformApi _platform;
   final DateTime Function() _now;
+  final Duration _browserTimeout;
 
   AppForegroundSource? _foreground;
   StreamSubscription<bool>? _foregroundSubscription;
@@ -208,7 +220,7 @@ class PushCubit extends Cubit<PushState> {
             owner != departedUserId) {
           return;
         }
-        await _deleteTokenQuietly();
+        await _deleteToken();
         await _storage.clearDevice();
       });
     } on Object {
@@ -346,7 +358,17 @@ class PushCubit extends Cubit<PushState> {
       // Регистрация, которая уже идёт, иначе записала бы устройство после
       // удаления.
       final running = _registration;
-      if (running != null) await running;
+      if (running != null) {
+        final finished = await running
+            .then((_) => true)
+            .timeout(_browserTimeout, onTimeout: () => false);
+        if (!finished) {
+          return const ApiException.server(
+            message: 'Регистрация push не завершилась',
+            code: busyCode,
+          );
+        }
+      }
       if (_isStale(session)) return null;
       return await _platform.runExclusive(() => _disableExclusive(session));
     } finally {
@@ -370,7 +392,7 @@ class PushCubit extends Cubit<PushState> {
     }
     // Сервер устройство уже забыл и на этот токен не шлёт; не отписанная
     // подписка браузера обновится при следующем включении.
-    await _deleteTokenQuietly();
+    await _deleteToken();
     await _storage.clearDevice();
     await _storage.setDisabledFor(_userId, disabled: true);
     if (!_isStale(session)) {
@@ -379,11 +401,13 @@ class PushCubit extends Cubit<PushState> {
     return null;
   }
 
-  Future<void> _deleteTokenQuietly() async {
+  /// `deleteToken()` не дольше [_browserTimeout]; `true` — браузер отписан.
+  Future<bool> _deleteToken() async {
     try {
-      await _platform.deleteToken();
+      await _platform.deleteToken().timeout(_browserTimeout);
+      return true;
     } on Object {
-      // Отписка — страховка, её сбой ничего не ломает.
+      return false;
     }
   }
 
@@ -427,7 +451,9 @@ class PushCubit extends Cubit<PushState> {
       }
       final String token;
       try {
-        token = await _platform.getToken(vapidKey: vapidKey);
+        token = await _platform
+            .getToken(vapidKey: vapidKey)
+            .timeout(_browserTimeout);
       } on Object catch (error) {
         return ApiException.server(
           message: error.toString(),

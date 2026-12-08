@@ -3705,6 +3705,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Не удалось включить уведомления в этом браузере. Попробуйте позже.'**
   String get errorPushTokenFailed;
+
+  /// No description provided for @errorPushBusy.
+  ///
+  /// In ru, this message translates to:
+  /// **'Уведомления ещё настраиваются. Попробуйте через минуту.'**
+  String get errorPushBusy;
 }
 
 class _AppLocalizationsDelegate

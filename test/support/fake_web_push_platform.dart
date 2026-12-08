@@ -70,8 +70,18 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
     return token;
   }
 
+  /// Не даёт `deleteToken` завершиться, пока тест не разрешит.
+  Completer<void>? deleteTokenGate;
+  Exception? deleteTokenError;
+
   @override
-  Future<void> deleteToken() async => deleteTokenCalls++;
+  Future<void> deleteToken() async {
+    deleteTokenCalls++;
+    final gate = deleteTokenGate;
+    if (gate != null) await gate.future;
+    final error = deleteTokenError;
+    if (error != null) throw error;
+  }
 
   /// Вызывается, когда «получена» блокировка, до действия: так тест
   /// моделирует другую вкладку, успевшую что-то записать.

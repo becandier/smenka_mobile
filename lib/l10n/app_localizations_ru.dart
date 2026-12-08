@@ -2041,4 +2041,8 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get errorPushTokenFailed =>
       'Не удалось включить уведомления в этом браузере. Попробуйте позже.';
+
+  @override
+  String get errorPushBusy =>
+      'Уведомления ещё настраиваются. Попробуйте через минуту.';
 }

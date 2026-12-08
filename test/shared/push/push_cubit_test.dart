@@ -65,13 +65,17 @@ void main() {
     ).thenAnswer((_) async => Task.success(_device));
   });
 
-  PushCubit build({DateTime Function()? now}) => PushCubit(
+  PushCubit build({
+    DateTime Function()? now,
+    Duration browserTimeout = PushCubit.defaultBrowserTimeout,
+  }) => PushCubit(
     repository: repository,
     storage: storage,
     authRepository: authRepository,
     platform: platform,
     foreground: foreground,
     now: now,
+    browserTimeout: browserTimeout,
   );
 
   /// Дать отработать цепочке `_bootstrap` (несколько await подряд).
@@ -387,6 +391,65 @@ void main() {
       expect(platform.deleteTokenCalls, 0);
       expect(storage.deviceUserId, _userB);
       expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+  });
+
+  group('зависший браузер не держит блокировку и переключатель', () {
+    const timeout = Duration(milliseconds: 30);
+
+    test('getToken не ответил → PUSH_TOKEN_FAILED, блокировка '
+        'освобождена', () async {
+      platform
+        ..permission = WebPushPermission.notDetermined
+        ..tokenGate = Completer<void>();
+      final cubit = build(browserTimeout: timeout);
+      await settle();
+
+      final error = await cubit.enable();
+
+      expect(error?.code, PushCubit.tokenFailedCode);
+      expect(cubit.state.isBusy, isFalse);
+      // Следующее действие под блокировкой не ждёт зависший getToken.
+      expect(await platform.runExclusive(() async => 'free'), 'free');
+      await cubit.close();
+    });
+
+    test('deleteToken не ответил → выключение всё равно завершается', () async {
+      when(
+        () => repository.deleteDevice(any()),
+      ).thenAnswer((_) async => const Task<void>.success(null));
+      final cubit = build(browserTimeout: timeout);
+      await settle();
+      platform.deleteTokenGate = Completer<void>();
+
+      final error = await cubit.disable();
+
+      expect(error, isNull);
+      expect(cubit.state.toggle, PushToggle.off);
+      expect(cubit.state.isBusy, isFalse);
+      await cubit.close();
+    });
+
+    test('выключение не дождалось идущей регистрации → PUSH_BUSY, '
+        'переключатель свободен', () async {
+      final stuck = Completer<Task<PushDevice>>();
+      addTearDown(() => stuck.complete(Task.success(_device)));
+      when(
+        () => repository.registerDevice(
+          token: any(named: 'token'),
+          platform: any(named: 'platform'),
+          userAgent: any(named: 'userAgent'),
+        ),
+      ).thenAnswer((_) => stuck.future);
+      final cubit = build(browserTimeout: timeout);
+      await settle();
+
+      final error = await cubit.disable();
+
+      expect(error?.code, PushCubit.busyCode);
+      expect(cubit.state.isBusy, isFalse);
+      verifyNever(() => repository.deleteDevice(any()));
       await cubit.close();
     });
   });
