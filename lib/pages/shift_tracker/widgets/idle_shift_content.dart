@@ -87,7 +87,12 @@ class _IdleShiftContent extends StatelessWidget {
             // (shift_personal_guard, см. showPersonalShiftLink).
             if (state.showPersonalShiftLink) ...[
               const SizedBox(height: 12),
-              _PersonalShiftLink(onTap: () => _onStartPersonalTapped(context)),
+              _PersonalShiftLink(
+                // Пока идёт старт, второй (персональный) не начинаем.
+                onTap: state.isActionLoading
+                    ? null
+                    : () => _onStartPersonalTapped(context),
+              ),
             ],
           ],
         ),
@@ -110,7 +115,12 @@ class _IdleShiftContent extends StatelessWidget {
         : null;
 
     final action = await context.router.push<PersonalShiftConfirmAction?>(
-      PersonalShiftConfirmRoute(singleOrganizationName: singleOrgName),
+      PersonalShiftConfirmRoute(
+        singleOrganizationName: singleOrgName,
+        // Тупик после 409 без доступных организаций — выбирать не из чего,
+        // в модалке остаются только «Всё равно персональную» и отмена.
+        offerOrganization: orgs.isNotEmpty,
+      ),
     );
     if (!context.mounted || action == null) return;
 
@@ -169,8 +179,10 @@ class _IdleShiftContent extends StatelessWidget {
           cubit.state,
         );
         if (!context.mounted) return;
-        // Закрыто свайпом/тапом по фону без выбора — старт не продолжаем,
-        // кнопка «Начать» уже разблокирована (см. ShiftTrackerCubit).
+        // Закрыто свайпом/тапом по фону без выбора — старт не продолжаем.
+        // «Начать» снова доступна: у гео-организации canStartShift не
+        // смотрит на графики, следующий тап заново резолвит точку и набор
+        // и при >1 снова откроет этот выбор.
         if (pickerResult == null) return;
         final continueResult = await cubit.continueStartAfterScheduleSelection(
           pickerResult.schedule,
@@ -333,7 +345,8 @@ class _LocatingIndicator extends StatelessWidget {
 class _PersonalShiftLink extends StatelessWidget {
   const _PersonalShiftLink({required this.onTap});
 
-  final VoidCallback onTap;
+  /// `null` — ссылка неактивна (идёт старт).
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

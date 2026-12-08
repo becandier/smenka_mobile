@@ -1642,12 +1642,14 @@ class PersonalShiftConfirmRoute
     extends PageRouteInfo<PersonalShiftConfirmRouteArgs> {
   PersonalShiftConfirmRoute({
     String? singleOrganizationName,
+    bool offerOrganization = true,
     Key? key,
     List<PageRouteInfo>? children,
   }) : super(
          PersonalShiftConfirmRoute.name,
          args: PersonalShiftConfirmRouteArgs(
            singleOrganizationName: singleOrganizationName,
+           offerOrganization: offerOrganization,
            key: key,
          ),
          initialChildren: children,
@@ -1663,6 +1665,7 @@ class PersonalShiftConfirmRoute
       );
       return PersonalShiftConfirmPage(
         singleOrganizationName: args.singleOrganizationName,
+        offerOrganization: args.offerOrganization,
         key: args.key,
       );
     },
@@ -1670,15 +1673,21 @@ class PersonalShiftConfirmRoute
 }
 
 class PersonalShiftConfirmRouteArgs {
-  const PersonalShiftConfirmRouteArgs({this.singleOrganizationName, this.key});
+  const PersonalShiftConfirmRouteArgs({
+    this.singleOrganizationName,
+    this.offerOrganization = true,
+    this.key,
+  });
 
   final String? singleOrganizationName;
+
+  final bool offerOrganization;
 
   final Key? key;
 
   @override
   String toString() {
-    return 'PersonalShiftConfirmRouteArgs{singleOrganizationName: $singleOrganizationName, key: $key}';
+    return 'PersonalShiftConfirmRouteArgs{singleOrganizationName: $singleOrganizationName, offerOrganization: $offerOrganization, key: $key}';
   }
 
   @override
@@ -1686,11 +1695,15 @@ class PersonalShiftConfirmRouteArgs {
     if (identical(this, other)) return true;
     if (other is! PersonalShiftConfirmRouteArgs) return false;
     return singleOrganizationName == other.singleOrganizationName &&
+        offerOrganization == other.offerOrganization &&
         key == other.key;
   }
 
   @override
-  int get hashCode => singleOrganizationName.hashCode ^ key.hashCode;
+  int get hashCode =>
+      singleOrganizationName.hashCode ^
+      offerOrganization.hashCode ^
+      key.hashCode;
 }
 
 /// generated route for

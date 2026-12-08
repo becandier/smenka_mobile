@@ -562,6 +562,9 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   ({double? lat, double? lng})? _pendingStartCoords;
 
   Future<StartShiftResult> startShift() async {
+    // Старт уже идёт (в т.ч. перечитка организаций после 409) — повторный
+    // вызов ничего не шлёт и состояние идущего старта не трогает.
+    if (state.isActionLoading) return StartShiftResult.notStartable;
     // Кнопка «Начать» уже закрыта по [ShiftTrackerState.canStartShift], но
     // startShift() зовут и мимо неё: «Повторить» после сетевой ошибки
     // ([retryLastAction]), «Начать в «X»» модалки подтверждения, повтор из
@@ -693,6 +696,9 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   /// остаётся организационным, как был до тапа по ссылке»). Персональная
   /// смена не поддерживает гео-проверку/точку/график — запрос уходит без них.
   Future<StartShiftResult> startPersonalShift() async {
+    // Идёт другой старт — второй запрос не отправляем, состояние не трогаем
+    // (ссылка «Начать персональную смену» в это время и так неактивна).
+    if (state.isActionLoading) return StartShiftResult.notStartable;
     _lastAction = startPersonalShift;
     // Осознанный выбор персональной смены — не запоминается (mobile.md, блок
     // C): ранее сохранённый `org_id`, если был, больше не годится как
@@ -1091,22 +1097,32 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   ///   только организации загрузятся.
   ///
   /// Старт автоматически НЕ повторяем ни в одном исходе.
+  ///
+  /// Ошибка действия пишется в `finally`: перечитка может упасть не
+  /// `Exception` (например, `TypeError` при разборе ответа), а такие ошибки
+  /// [_refetchOrganizations] намеренно не гасит. Без `finally` кнопка
+  /// осталась бы в loading навсегда, а с ней и [_pollSync]. Исход тупика
+  /// тогда считается по фактическому списку в состоянии; сама ошибка
+  /// уходит дальше вызывающему коду.
   Future<StartShiftResult> _recoverFromUnconfirmedPersonalStart(
     ApiException error,
   ) async {
-    await _refetchOrganizations().timeout(
-      _organizationsRecoveryTimeout,
-      onTimeout: () {},
-    );
-    _ensureContextSelection();
-    emit(
-      state.copyWith(
-        actionStatus: FeatureStatus.error,
-        actionError: error.message,
-        actionErrorCode: error.code,
-        personalConfirmationRequired: !state.hasOrganizations,
-      ),
-    );
+    try {
+      await _refetchOrganizations().timeout(
+        _organizationsRecoveryTimeout,
+        onTimeout: () {},
+      );
+      _ensureContextSelection();
+    } finally {
+      emit(
+        state.copyWith(
+          actionStatus: FeatureStatus.error,
+          actionError: error.message,
+          actionErrorCode: error.code,
+          personalConfirmationRequired: !state.hasOrganizations,
+        ),
+      );
+    }
     return StartShiftResult.error;
   }
 

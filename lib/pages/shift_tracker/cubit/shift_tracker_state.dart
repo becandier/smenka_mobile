@@ -274,14 +274,22 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
 
   /// Можно ли начать смену: точка (если обязательна) и график (если
   /// обязателен по количеству доступных вариантов) должны быть выбраны;
-  /// пока список графиков грузится — старт недоступен. Для персональной
-  /// смены графики не проверяются вовсе (shift_quick_start не меняется).
-  /// При доступных организациях без выбранной старт закрыт
-  /// ([awaitsOrganizationSelection]).
+  /// пока список графиков грузится — старт недоступен. При доступных
+  /// организациях без выбранной старт закрыт ([awaitsOrganizationSelection]).
+  ///
+  /// Графики проверяются только там, где они выбираются на idle-экране
+  /// заранее ([showSchedulePreview] — организация без гео-проверки). Для
+  /// персональной смены их нет (shift_quick_start). У гео-организации набор
+  /// графиков заново резолвится внутри `ShiftTrackerCubit.startShift` по
+  /// свежей точке при каждом нажатии, при >1 — модалка выбора, а окно
+  /// проверяет сервер. Устаревший набор от прошлой попытки (например, выбор
+  /// графика закрыли свайпом) не должен запирать «Начать»: селектора
+  /// графика у таких организаций на экране нет, выйти из тупика было бы
+  /// нечем (shift_personal_guard, ревью).
   bool get canStartShift =>
       !awaitsOrganizationSelection &&
       (!requiresWorkLocation || selectedWorkLocation != null) &&
-      (!isOrgShift ||
+      (!showSchedulePreview ||
           (!schedulesLoading &&
               !scheduleBlockedNoOptions &&
               !scheduleBlockedWindowClosed &&
