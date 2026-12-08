@@ -7,6 +7,9 @@ abstract class AuthRepository {
   /// Нотифаер состояния авторизации (для роутера и UI)
   AuthStateNotifier get authNotifier;
 
+  /// Пользователь текущей сессии — `sub` access-токена; `null` без входа.
+  String? get currentUserId;
+
   /// Проверить сохранённые токены при старте приложения
   Future<void> checkAuthStatus();
 
@@ -34,7 +37,9 @@ abstract class AuthRepository {
   Future<Task<AuthToken>> refresh({required String refreshToken});
 
   /// Выход — очищает токены локально и на сервере. Если на устройстве
-  /// включён web push, сервер заодно отвязывает его от аккаунта (`web_push`).
+  /// включён web push, сервер заодно отвязывает его от аккаунта
+  /// (`push_token`, `web_push`); браузер отписывает `PushCubit` при любом
+  /// выходе.
   Future<Task<void>> logout();
 
   /// Публичная конфигурация OAuth-провайдеров для платформы (флаг `enabled`

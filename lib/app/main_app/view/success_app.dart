@@ -20,6 +20,7 @@ class _SuccessApp extends StatefulWidget {
     required this.deepLinkService,
     required this.pendingInviteStorage,
     required this.shiftContextStorage,
+    required this.webPushPlatform,
   });
   final AppConfig appConfig;
   final SharedPreferences sharedPreferences;
@@ -40,6 +41,10 @@ class _SuccessApp extends StatefulWidget {
   final PendingInviteStorage pendingInviteStorage;
   final ShiftContextStorage shiftContextStorage;
 
+  /// Платформенный слой web push (web_push), общий с `AuthRepositoryImpl`;
+  /// живёт всё время приложения. На native — заглушка.
+  final WebPushPlatformApi webPushPlatform;
+
   @override
   State<_SuccessApp> createState() => _SuccessAppState();
 }
@@ -53,15 +58,10 @@ class _SuccessAppState extends State<_SuccessApp> {
 
   StreamSubscription<String>? _deepLinkSubscription;
 
-  /// Платформенный слой web push (web_push): его события нужны и
-  /// `PushCubit`, и `NotificationsCubit`, поэтому владелец — приложение. На
-  /// native — заглушка.
-  final WebPushPlatform _pushPlatform = WebPushPlatform();
-
   @override
   void initState() {
     super.initState();
-    _pushPlatform.start();
+    widget.webPushPlatform.start();
     _deviceLocale = PlatformDispatcher.instance.locale;
     _router = AppRouter(authNotifier: widget.authNotifier);
     _deepLinkSubscription = widget.deepLinkService.inviteCodeStream.listen(
@@ -80,7 +80,6 @@ class _SuccessAppState extends State<_SuccessApp> {
   @override
   void dispose() {
     _deepLinkSubscription?.cancel();
-    unawaited(_pushPlatform.dispose());
     super.dispose();
   }
 
@@ -219,7 +218,7 @@ class _SuccessAppState extends State<_SuccessApp> {
               repository: context.read<NotificationRepository>(),
               authNotifier: widget.authNotifier,
               // Push при видимом окне (web_push) — счётчик сразу.
-              pushReceived: _pushPlatform.events
+              pushReceived: widget.webPushPlatform.events
                   .where((event) => event is WebPushReceived)
                   .map((_) {}),
             ),
@@ -243,7 +242,8 @@ class _SuccessAppState extends State<_SuccessApp> {
               repository: context.read<PushRepository>(),
               storage: PushDeviceStorage(prefs: widget.sharedPreferences),
               authNotifier: widget.authNotifier,
-              platform: _pushPlatform,
+              currentUserId: () => widget.authRepository.currentUserId,
+              platform: widget.webPushPlatform,
             ),
           ),
         ],

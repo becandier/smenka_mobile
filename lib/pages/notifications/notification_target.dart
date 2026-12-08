@@ -202,33 +202,24 @@ ChecklistReminderDecision decideChecklistReminder(
 const notificationNotFoundErrorCode = 'NOTIFICATION_NOT_FOUND';
 
 /// Что открыть по нажатию на push (`web_push`) после
-/// `GET /notifications/{id}`.
+/// `GET /notifications/{id}`. Своё уведомление (`result.dataOrNull`)
+/// отмечается прочитанным в любом случае.
 sealed class PushOpenDecision {
   const PushOpenDecision();
-
-  /// Своё уведомление — его отмечаем прочитанным.
-  AppNotification? get notification;
 }
 
 /// Своё уведомление с переходом — туда же, куда ведёт нажатие в ленте.
 final class PushOpenTarget extends PushOpenDecision {
   const PushOpenTarget(this.notification);
 
-  @override
   final AppNotification notification;
 }
 
-/// Открываем ленту:
-/// - уведомление информационное (перехода нет, а в ленте его текст виден
-///   целиком) — [notification] задан;
-/// - уведомление чужое или удалено — молча;
-/// - не загрузилось (сеть, 5xx) — с сообщением [error]; в ленте есть
-///   повтор.
+/// Открываем ленту: уведомление информационное (перехода нет, а в ленте его
+/// текст виден целиком), чужое или удалено — без сообщения; не загрузилось
+/// (сеть, 5xx) — с сообщением [error], в ленте есть повтор.
 final class PushOpenFeed extends PushOpenDecision {
-  const PushOpenFeed({this.notification, this.error});
-
-  @override
-  final AppNotification? notification;
+  const PushOpenFeed({this.error});
 
   final ApiException? error;
 }
@@ -237,7 +228,7 @@ PushOpenDecision decidePushOpen(Task<AppNotification> result) =>
     switch (result) {
       TaskSuccess(:final data) when resolveNotificationTarget(data) != null =>
         PushOpenTarget(data),
-      TaskSuccess(:final data) => PushOpenFeed(notification: data),
+      TaskSuccess() => const PushOpenFeed(),
       TaskFailure(:final error)
           when error.code == notificationNotFoundErrorCode =>
         const PushOpenFeed(),

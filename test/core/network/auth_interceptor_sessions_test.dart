@@ -13,11 +13,13 @@ import 'package:smenka_mobile/core/network/auth_interceptor.dart';
 import 'package:smenka_mobile/core/network/dio_errors_interception.dart';
 import 'package:smenka_mobile/core/network/dio_headers_intercaption.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
+import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
 import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasource.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/repositories/auth_repository_impl.dart';
 
+import '../../support/fake_web_push_platform.dart';
 import '../../support/test_jwt.dart';
 
 /// Регрессия по ревью авторизации (checklist_notifications): сценарии
@@ -492,6 +494,10 @@ void main() {
       dataSource: dataSource,
       tokenStorage: tokens,
       authNotifier: authNotifier,
+      pushDeviceStorage: PushDeviceStorage(
+        prefs: await SharedPreferences.getInstance(),
+      ),
+      pushPlatform: FakeWebPushPlatform(),
     );
     final adapter = _ScriptedAdapter((options) {
       if (options.path == '/auth/refresh') {

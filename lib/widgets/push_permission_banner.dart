@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:smenka_mobile/core/network/api_exceptions.dart';
 import 'package:smenka_mobile/core/router/app_modals.dart';
 import 'package:smenka_mobile/core/theme/colors/app_colors.dart.dart';
 import 'package:smenka_mobile/l10n/error_localization.dart';
@@ -46,21 +47,26 @@ class PushPermissionBanner extends StatelessWidget {
     };
   }
 
-  static void _enable(BuildContext context) {
-    final request = context.read<PushCubit>().enable();
-    unawaited(
-      request.then((error) {
-        if (error == null || !context.mounted) return;
-        context.modals.showError(
-          localizedErrorMessage(
-            context,
-            code: error.code,
-            fallback: error.message,
-          ),
-        );
-      }),
-    );
-  }
+  static void _enable(BuildContext context) =>
+      showPushActionError(context, context.read<PushCubit>().enable());
+}
+
+/// Сообщение по коду, если включение или выключение push
+/// (`PushCubit.enable`/`disable`) вернуло ошибку. Действие запускает
+/// вызывающий — синхронно внутри нажатия.
+void showPushActionError(BuildContext context, Future<ApiException?> action) {
+  unawaited(
+    action.then((error) {
+      if (error == null || !context.mounted) return;
+      context.modals.showError(
+        localizedErrorMessage(
+          context,
+          code: error.code,
+          fallback: error.message,
+        ),
+      );
+    }),
+  );
 }
 
 class _BannerBody extends StatelessWidget {

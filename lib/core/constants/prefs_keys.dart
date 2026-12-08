@@ -8,15 +8,17 @@ class PrefsKeys {
   /// установку самого приложения, а не про его содержимое.
   static const String pwaInstallPromoShown = 'pwa_install_promo_shown';
 
-  /// Устройство web push (web_push): id из `POST /push/devices` и FCM-токен,
-  /// с которым оно зарегистрировано. Нужны для отключения и для
-  /// `POST /auth/logout`.
+  /// Устройство web push (web_push): id из `POST /push/devices`, FCM-токен,
+  /// с которым оно зарегистрировано, и пользователь (`sub` JWT), за которым.
+  /// Нужны для отключения, для `POST /auth/logout` и для очистки при выходе.
   static const String pushDeviceId = 'push_device_id';
   static const String pushDeviceToken = 'push_device_token';
+  static const String pushDeviceUserId = 'push_device_user_id';
 
-  /// Пользователь выключил push на этом устройстве в профиле: автоматической
-  /// регистрации при запуске нет. Сбрасывается при выходе.
-  static const String pushDisabledByUser = 'push_disabled_by_user';
+  /// Кто из пользователей выключил push на этом устройстве в профиле: JSON
+  /// `{userId: true}`, `userId` — `sub` JWT. Автоматической регистрации для
+  /// них нет. Выход флаг не сбрасывает.
+  static const String pushDisabledUsers = 'push_disabled_users';
 
   /// До какого момента (UTC, мс) скрыта плашка «Включите уведомления» после
   /// «Не сейчас». Привязана к браузеру, переживает выход.

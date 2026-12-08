@@ -294,14 +294,12 @@ void main() {
       );
     });
 
-    test('информационное уведомление → лента, отметить прочитанным', () {
+    test('информационное уведомление → лента без сообщения', () {
       final notification = _notification('checklist_overdue', null);
 
       expect(
         decidePushOpen(Task.success(notification)),
-        isA<PushOpenFeed>()
-            .having((d) => d.notification, 'notification', notification)
-            .having((d) => d.error, 'error', isNull),
+        isA<PushOpenFeed>().having((d) => d.error, 'error', isNull),
       );
     });
 
@@ -315,9 +313,7 @@ void main() {
             ),
           ),
         ),
-        isA<PushOpenFeed>()
-            .having((d) => d.notification, 'notification', isNull)
-            .having((d) => d.error, 'error', isNull),
+        isA<PushOpenFeed>().having((d) => d.error, 'error', isNull),
       );
     });
 
@@ -329,9 +325,7 @@ void main() {
 
       expect(
         decidePushOpen(const Task.failure(failure)),
-        isA<PushOpenFeed>()
-            .having((d) => d.notification, 'notification', isNull)
-            .having((d) => d.error, 'error', failure),
+        isA<PushOpenFeed>().having((d) => d.error, 'error', failure),
       );
     });
   });

@@ -1,9 +1,11 @@
-/// Разбор адреса, с которым service worker открывает окно по нажатию на
-/// push (`web/firebase-messaging-sw.js`: `/?push_notification_id=<id>`).
+/// Адрес, с которым service worker открывает окно по нажатию на push
+/// (`web/firebase-messaging-sw.js`: `/?push_notification_id=<id>`).
 ///
-/// Чистая логика без DOM — покрыта тестами на VM; web-реализация только
-/// применяет результат к `history`.
+/// Разбор — чистая логика, покрыта тестами на VM; адрес переписывает
+/// `replaceBrowserPath` (на native — no-op).
 library;
+
+import 'package:smenka_mobile/core/web/url_strategy.dart';
 
 /// Параметр адреса с id уведомления. Тот же литерал в SW.
 const pushLaunchQueryParam = 'push_notification_id';
@@ -24,4 +26,25 @@ PushLaunchParam? takePushLaunchParam(Uri uri) {
   final fragment = uri.hasFragment ? '#${uri.fragment}' : '';
   final path = uri.path.isEmpty ? '/' : uri.path;
   return (notificationId: id, cleanUrl: '$path$query$fragment');
+}
+
+String? _launchNotificationId;
+
+/// Вызывается из `main()` после `configureWebUrlStrategy()` и до `runApp`:
+/// забирает `push_notification_id` из адреса и стирает его, пока роутер не
+/// прочитал стартовый путь. Иначе F5 повторил бы переход, а параметр остался
+/// бы в адресе текущего экрана. Путь берётся из адреса как есть — верно при
+/// `--base-href=/` (так собирает `Dockerfile`).
+void captureWebPushLaunch() {
+  final param = takePushLaunchParam(Uri.base);
+  if (param == null) return;
+  _launchNotificationId = param.notificationId;
+  replaceBrowserPath(param.cleanUrl);
+}
+
+/// id уведомления, с которым открыто окно; забирается один раз.
+String? takeWebPushLaunchNotificationId() {
+  final id = _launchNotificationId;
+  _launchNotificationId = null;
+  return id;
 }

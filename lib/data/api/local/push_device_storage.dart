@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smenka_mobile/core/constants/prefs_keys.dart';
 
@@ -5,7 +7,7 @@ import 'package:smenka_mobile/core/constants/prefs_keys.dart';
 ///
 /// SharedPreferences (на web — localStorage) общие для вкладок, но значения
 /// каждая вкладка кэширует у себя: перед решениями, которые зависят от
-/// записи другой вкладки (выход, отключение), вызывай [reload].
+/// записи другой вкладки (выход, отключение, регистрация), вызывай [reload].
 class PushDeviceStorage {
   PushDeviceStorage({required SharedPreferences prefs}) : _prefs = prefs;
 
@@ -17,9 +19,8 @@ class PushDeviceStorage {
   /// FCM-токен, с которым зарегистрировано устройство.
   String? get token => _prefs.getString(PrefsKeys.pushDeviceToken);
 
-  /// Push выключен пользователем на этом устройстве.
-  bool get isDisabledByUser =>
-      _prefs.getBool(PrefsKeys.pushDisabledByUser) ?? false;
+  /// Пользователь (`sub` JWT), за которым зарегистрировано устройство.
+  String? get deviceUserId => _prefs.getString(PrefsKeys.pushDeviceUserId);
 
   /// Плашка «Включите уведомления» скрыта до этого момента (UTC).
   DateTime? get bannerSnoozedUntil {
@@ -28,31 +29,64 @@ class PushDeviceStorage {
     return DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
   }
 
+  /// Пользователь [userId] выключил push на этом устройстве. Флаг хранится
+  /// по пользователю и выход его не сбрасывает: выключение одним
+  /// пользователем не мешает другому на том же устройстве, а сам он после
+  /// повторного входа остаётся с выключенными push.
+  bool isDisabledFor(String? userId) =>
+      userId != null && _disabledUsers().contains(userId);
+
   Future<void> reload() => _prefs.reload();
 
-  Future<void> saveDevice({required String id, required String token}) async {
+  Future<void> saveDevice({
+    required String id,
+    required String token,
+    required String? userId,
+  }) async {
     await _prefs.setString(PrefsKeys.pushDeviceId, id);
     await _prefs.setString(PrefsKeys.pushDeviceToken, token);
+    if (userId == null) {
+      await _prefs.remove(PrefsKeys.pushDeviceUserId);
+    } else {
+      await _prefs.setString(PrefsKeys.pushDeviceUserId, userId);
+    }
   }
 
   Future<void> clearDevice() async {
     await _prefs.remove(PrefsKeys.pushDeviceId);
     await _prefs.remove(PrefsKeys.pushDeviceToken);
+    await _prefs.remove(PrefsKeys.pushDeviceUserId);
   }
 
-  Future<void> setDisabledByUser({required bool disabled}) =>
-      _prefs.setBool(PrefsKeys.pushDisabledByUser, disabled);
+  /// Без [userId] (не разобрать `sub`) флаг не сохраняется.
+  Future<void> setDisabledFor(String? userId, {required bool disabled}) async {
+    if (userId == null) return;
+    final users = _disabledUsers();
+    final changed = disabled ? users.add(userId) : users.remove(userId);
+    if (!changed) return;
+    await _prefs.setString(
+      PrefsKeys.pushDisabledUsers,
+      jsonEncode({for (final user in users) user: true}),
+    );
+  }
 
   Future<void> snoozeBanner(DateTime until) => _prefs.setInt(
     PrefsKeys.pushBannerSnoozedUntil,
     until.toUtc().millisecondsSinceEpoch,
   );
 
-  /// Выход: устройство и флаг «выключено» относятся к вышедшему аккаунту.
-  /// Следующий вход регистрирует устройство заново (дефолт — push получает
-  /// новый аккаунт). Разрешение браузера и «Не сейчас» не трогаем.
-  Future<void> clearForLogout() async {
-    await clearDevice();
-    await _prefs.remove(PrefsKeys.pushDisabledByUser);
+  Set<String> _disabledUsers() {
+    final raw = _prefs.getString(PrefsKeys.pushDisabledUsers);
+    if (raw == null) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return {
+        for (final MapEntry(:key, :value) in decoded.entries)
+          if (key is String && value == true) key,
+      };
+    } on FormatException {
+      return {};
+    }
   }
 }

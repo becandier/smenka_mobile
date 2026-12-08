@@ -11,11 +11,14 @@ import 'package:smenka_mobile/data/domain/auth/_auth.dart';
 import 'package:smenka_mobile/data/domain/push/_push.dart';
 import 'package:smenka_mobile/shared/push/_push.dart';
 
+import '../../support/fake_app_foreground.dart';
 import '../../support/fake_web_push_platform.dart';
 
 class _MockPushRepository extends Mock implements PushRepository {}
 
 const _vapid = 'vapid-public-key';
+const _userA = 'user-a';
+const _userB = 'user-b';
 final _device = PushDevice(id: 'device-1', createdAt: DateTime.utc(2026, 12));
 
 void main() {
@@ -23,18 +26,20 @@ void main() {
   late PushDeviceStorage storage;
   late AuthStateNotifier authNotifier;
   late FakeWebPushPlatform platform;
-  late FakeForeground foreground;
+  late FakeAppForeground foreground;
+  String? userId;
 
   setUpAll(() => registerFallbackValue(PushDevicePlatform.web));
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    userId = _userA;
     storage = PushDeviceStorage(prefs: await SharedPreferences.getInstance());
     repository = _MockPushRepository();
     authNotifier = AuthStateNotifier()
       ..setState(const AuthState.authenticated());
     platform = FakeWebPushPlatform();
-    foreground = FakeForeground();
+    foreground = FakeAppForeground();
     when(() => repository.getConfig()).thenAnswer(
       (_) async =>
           const Task.success(PushConfig(enabled: true, webVapidKey: _vapid)),
@@ -48,12 +53,14 @@ void main() {
     ).thenAnswer((_) async => Task.success(_device));
   });
 
-  PushCubit build() => PushCubit(
+  PushCubit build({DateTime Function()? now}) => PushCubit(
     repository: repository,
     storage: storage,
     authNotifier: authNotifier,
+    currentUserId: () => userId,
     platform: platform,
     foreground: foreground,
+    now: now,
   );
 
   /// Дать отработать цепочке `_bootstrap` (несколько await подряд).
@@ -98,7 +105,7 @@ void main() {
     test(
       'пользователь выключил push на устройстве → не регистрирует',
       () async {
-        await storage.setDisabledByUser(disabled: true);
+        await storage.setDisabledFor(_userA, disabled: true);
         final cubit = build();
         await settle();
 
@@ -242,16 +249,18 @@ void main() {
       await cubit.close();
     });
 
-    test('вход другим аккаунтом снова регистрирует то же устройство', () async {
+    test('вход другим аккаунтом регистрирует устройство заново', () async {
       final cubit = build();
       await settle();
       authNotifier.setState(const AuthState.unauthenticated());
-      await storage.clearForLogout();
+      await settle();
 
+      userId = _userB;
       authNotifier.setState(const AuthState.authenticated());
       await settle();
 
-      // Сервер переносит токен на новый аккаунт (upsert по токену).
+      expect(storage.deviceUserId, _userB);
+      // Браузер выдаёт новый токен после отписки при выходе; фейк — тот же.
       verify(
         () => repository.registerDevice(
           token: 'fcm-token-1',
@@ -260,6 +269,178 @@ void main() {
         ),
       ).called(2);
       expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+  });
+
+  group('выход: устройство не остаётся за вышедшим', () {
+    test('любой выход (по кнопке или вынужденный) отписывает браузер и '
+        'стирает устройство', () async {
+      final cubit = build();
+      await settle();
+      expect(storage.deviceUserId, _userA);
+      final runsBefore = platform.exclusiveRuns;
+
+      // Вынужденный выход (refresh отклонён) — тот же переход состояния.
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(platform.exclusiveRuns, runsBefore + 1);
+      expect(storage.deviceId, isNull);
+      expect(storage.token, isNull);
+      expect(storage.deviceUserId, isNull);
+      expect(cubit.state.isRegistered, isFalse);
+      await cubit.close();
+    });
+
+    test('устройство уже записано за другим пользователем (вход в другой '
+        'вкладке) → не трогаем', () async {
+      final cubit = build();
+      await settle();
+      await storage.saveDevice(id: 'device-b', token: 'fcm-b', userId: _userB);
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+
+      expect(platform.deleteTokenCalls, 0);
+      expect(storage.deviceId, 'device-b');
+      await cubit.close();
+    });
+
+    test('запуск без сессии с оставшимся устройством → отписка', () async {
+      await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);
+      authNotifier.setState(const AuthState.unauthenticated());
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, isNull);
+      await cubit.close();
+    });
+
+    test('выход без устройства → браузер не трогаем', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      final cubit = build();
+      await settle();
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+
+      expect(platform.deleteTokenCalls, 0);
+      await cubit.close();
+    });
+  });
+
+  group('флаг «выключено» — по пользователю', () {
+    test('A выключил → B на том же устройстве получает push, A после '
+        'перевхода — выключено', () async {
+      when(
+        () => repository.deleteDevice(any()),
+      ).thenAnswer((_) async => const Task<void>.success(null));
+      final cubit = build();
+      await settle();
+      expect(await cubit.disable(), isNull);
+      final tokensBefore = platform.getTokenCalls;
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+      expect(storage.isDisabledFor(_userA), isTrue);
+
+      userId = _userB;
+      authNotifier.setState(const AuthState.authenticated());
+      await settle();
+      expect(cubit.state.isDisabledByUser, isFalse);
+      expect(cubit.state.isRegistered, isTrue);
+      expect(platform.getTokenCalls, tokensBefore + 1);
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await settle();
+      userId = _userA;
+      authNotifier.setState(const AuthState.authenticated());
+      await settle();
+      expect(cubit.state.isDisabledByUser, isTrue);
+      expect(cubit.state.toggle, PushToggle.off);
+      expect(platform.getTokenCalls, tokensBefore + 1);
+      await cubit.close();
+    });
+  });
+
+  group('гонки вкладок и сессий', () {
+    test('вышли, пока шла запись устройства → браузер отписан', () async {
+      when(
+        () => repository.registerDevice(
+          token: any(named: 'token'),
+          platform: any(named: 'platform'),
+          userAgent: any(named: 'userAgent'),
+        ),
+      ).thenAnswer((_) async {
+        authNotifier.setState(const AuthState.unauthenticated());
+        return Task.success(_device);
+      });
+      final cubit = build();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, isNull);
+      expect(cubit.state.isRegistered, isFalse);
+      await cubit.close();
+    });
+
+    test('push выключили в другой вкладке, пока ждали блокировку → '
+        'регистрации нет', () async {
+      platform.beforeExclusive = () => SharedPreferences.setMockInitialValues({
+        'push_disabled_users': '{"user-a":true}',
+      });
+      final cubit = build();
+      await settle();
+
+      expect(platform.getTokenCalls, 0);
+      expect(cubit.state.isDisabledByUser, isTrue);
+      expect(cubit.state.toggle, PushToggle.off);
+      await cubit.close();
+    });
+
+    test(
+      'конфиг не загрузился на старте → повтор при возврате во вкладку',
+      () async {
+        var configCalls = 0;
+        when(() => repository.getConfig()).thenAnswer((_) async {
+          configCalls++;
+          return configCalls == 1
+              ? const Task.failure(ApiException.network(message: 'offline'))
+              : const Task.success(
+                  PushConfig(enabled: true, webVapidKey: _vapid),
+                );
+        });
+        final cubit = build();
+        await settle();
+        expect(cubit.state.serverEnabled, isNull);
+        expect(platform.getTokenCalls, 0);
+
+        foreground
+          ..setForeground(value: false)
+          ..setForeground(value: true);
+        await settle();
+
+        expect(configCalls, 2);
+        expect(cubit.state.serverEnabled, isTrue);
+        expect(cubit.state.isRegistered, isTrue);
+        await cubit.close();
+      },
+    );
+
+    test('конфиг загружен → при возврате во вкладку повторно не '
+        'запрашивается', () async {
+      final cubit = build();
+      await settle();
+
+      foreground
+        ..setForeground(value: false)
+        ..setForeground(value: true);
+      await settle();
+
+      verify(() => repository.getConfig()).called(1);
       await cubit.close();
     });
   });
@@ -273,8 +454,8 @@ void main() {
 
       platform.permission = WebPushPermission.granted;
       foreground
-        ..hide()
-        ..show();
+        ..setForeground(value: false)
+        ..setForeground(value: true);
       await settle();
 
       expect(cubit.state.permission, WebPushPermission.granted);
@@ -287,8 +468,8 @@ void main() {
       await settle();
 
       foreground
-        ..hide()
-        ..show();
+        ..setForeground(value: false)
+        ..setForeground(value: true);
       await settle();
 
       expect(platform.getTokenCalls, 1);
@@ -383,14 +564,7 @@ void main() {
   group('плашка', () {
     final now = DateTime.utc(2026, 12, 9, 12);
 
-    PushCubit buildAt(DateTime moment) => PushCubit(
-      repository: repository,
-      storage: storage,
-      authNotifier: authNotifier,
-      platform: platform,
-      foreground: foreground,
-      now: () => moment,
-    );
+    PushCubit buildAt(DateTime moment) => build(now: () => moment);
 
     test('разрешение не запрашивалось → «Включите уведомления»', () async {
       platform.permission = WebPushPermission.notDetermined;
@@ -606,7 +780,7 @@ void main() {
       expect(platform.deleteTokenCalls, 1);
       expect(storage.deviceId, isNull);
       expect(storage.token, isNull);
-      expect(storage.isDisabledByUser, isTrue);
+      expect(storage.isDisabledFor(_userA), isTrue);
       expect(cubit.state.toggle, PushToggle.off);
       await cubit.close();
 
@@ -632,7 +806,7 @@ void main() {
         await settle();
 
         expect(await cubit.disable(), isNull);
-        expect(storage.isDisabledByUser, isTrue);
+        expect(storage.isDisabledFor(_userA), isTrue);
         expect(cubit.state.toggle, PushToggle.off);
         await cubit.close();
       },
@@ -654,7 +828,7 @@ void main() {
         expect(error?.code, 'NETWORK_ERROR');
         expect(platform.deleteTokenCalls, 0);
         expect(storage.deviceId, 'device-1');
-        expect(storage.isDisabledByUser, isFalse);
+        expect(storage.isDisabledFor(_userA), isFalse);
         expect(cubit.state.toggle, PushToggle.on);
         expect(cubit.state.isBusy, isFalse);
         await cubit.close();
@@ -662,7 +836,7 @@ void main() {
     );
 
     test('включение после выключения снимает флаг и регистрирует', () async {
-      await storage.setDisabledByUser(disabled: true);
+      await storage.setDisabledFor(_userA, disabled: true);
       final cubit = build();
       await settle();
       expect(cubit.state.toggle, PushToggle.off);
@@ -672,7 +846,7 @@ void main() {
       expect(error, isNull);
       // Разрешение уже есть — системный запрос не нужен.
       expect(platform.requestPermissionCalls, 0);
-      expect(storage.isDisabledByUser, isFalse);
+      expect(storage.isDisabledFor(_userA), isFalse);
       expect(cubit.state.toggle, PushToggle.on);
       await cubit.close();
     });
@@ -680,7 +854,7 @@ void main() {
     test(
       'ошибка регистрации при включении → выключен, ошибка с кодом',
       () async {
-        await storage.setDisabledByUser(disabled: true);
+        await storage.setDisabledFor(_userA, disabled: true);
         when(
           () => repository.registerDevice(
             token: any(named: 'token'),
@@ -725,7 +899,11 @@ void main() {
         ).thenAnswer((_) async => const Task<void>.success(null));
         platform.tokenGate = Completer<void>();
         // Устройство сохранено прошлым запуском, регистрация обновляет его.
-        await storage.saveDevice(id: 'device-1', token: 'fcm-token-0');
+        await storage.saveDevice(
+          id: 'device-1',
+          token: 'fcm-token-0',
+          userId: _userA,
+        );
         final cubit = build();
         await settle();
         expect(cubit.state.toggle, PushToggle.on);
@@ -735,7 +913,7 @@ void main() {
         await disabling;
 
         expect(storage.deviceId, isNull);
-        expect(storage.isDisabledByUser, isTrue);
+        expect(storage.isDisabledFor(_userA), isTrue);
         expect(cubit.state.toggle, PushToggle.off);
         await cubit.close();
       },

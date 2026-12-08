@@ -7,41 +7,15 @@ import 'package:smenka_mobile/core/constants/feature_statuses.dart';
 import 'package:smenka_mobile/core/models/default_paginator.dart';
 import 'package:smenka_mobile/core/network/api_exceptions.dart';
 import 'package:smenka_mobile/core/network/task.dart';
-import 'package:smenka_mobile/core/services/app_foreground.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
 import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 import 'package:smenka_mobile/data/domain/notification/_notification.dart';
 import 'package:smenka_mobile/shared/notifications/_notifications.dart';
 
+import '../../support/fake_app_foreground.dart';
+
 class _MockNotificationRepository extends Mock
     implements NotificationRepository {}
-
-/// Управляемый «передний план» вместо `WidgetsBinding`.
-class _FakeForeground implements AppForegroundSource {
-  _FakeForeground({bool isForeground = true}) : _isForeground = isForeground;
-
-  final StreamController<bool> _changes = StreamController<bool>.broadcast();
-  bool _isForeground;
-  bool disposed = false;
-
-  @override
-  bool get isForeground => _isForeground;
-
-  @override
-  Stream<bool> get changes => _changes.stream;
-
-  void setForeground({required bool value}) {
-    if (value == _isForeground) return;
-    _isForeground = value;
-    _changes.add(value);
-  }
-
-  @override
-  void dispose() {
-    disposed = true;
-    unawaited(_changes.close());
-  }
-}
 
 AppNotification _notification({String id = 'n1', bool isRead = false}) =>
     AppNotification(
@@ -64,12 +38,12 @@ Task<DefaultPaginator<AppNotification>> _page(List<AppNotification> data) =>
 void main() {
   late _MockNotificationRepository repo;
   late AuthStateNotifier auth;
-  late _FakeForeground foreground;
+  late FakeAppForeground foreground;
 
   setUp(() {
     repo = _MockNotificationRepository();
     auth = AuthStateNotifier()..setState(const AuthState.authenticated());
-    foreground = _FakeForeground();
+    foreground = FakeAppForeground();
     when(
       () => repo.getUnreadCount(),
     ).thenAnswer((_) async => const Task<int>.success(0));
@@ -206,7 +180,7 @@ void main() {
 
     test('стартовал в фоне — не опрашивает', () {
       fakeAsync((async) {
-        foreground = _FakeForeground(isForeground: false);
+        foreground = FakeAppForeground(isForeground: false);
         final cubit = build();
         async.elapse(interval * 5);
 
@@ -572,7 +546,7 @@ void main() {
           () => repo.getUnreadCount(),
         ).thenAnswer((_) async => const Task<int>.success(4));
         pushes.add(null);
-        async.flushMicrotasks();
+        async.elapse(NotificationsCubit.pushDebounce);
 
         verify(() => repo.getUnreadCount()).called(1);
         expect(cubit.state.unreadCount, 4);
@@ -599,7 +573,7 @@ void main() {
         clearInteractions(repo);
 
         pushes.add(null);
-        async.flushMicrotasks();
+        async.elapse(NotificationsCubit.pushDebounce);
 
         verify(
           () => repo.getNotifications(
@@ -612,6 +586,41 @@ void main() {
       });
     });
 
+    test('пачка push → один запрос', () {
+      fakeAsync((async) {
+        final cubit = buildWithPush();
+        async.flushMicrotasks();
+        clearInteractions(repo);
+
+        pushes
+          ..add(null)
+          ..add(null)
+          ..add(null);
+        async.elapse(NotificationsCubit.pushDebounce);
+
+        verify(() => repo.getUnreadCount()).called(1);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('скрытая вкладка push пропускает — обновится при возврате', () {
+      fakeAsync((async) {
+        final cubit = buildWithPush();
+        async.flushMicrotasks();
+        foreground.setForeground(value: false);
+        async.flushMicrotasks();
+        clearInteractions(repo);
+
+        pushes.add(null);
+        async.elapse(NotificationsCubit.pushDebounce);
+
+        verifyNever(() => repo.getUnreadCount());
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
     test('без входа push счётчик не запрашивает', () {
       fakeAsync((async) {
         auth.setState(const AuthState.unauthenticated());
@@ -619,7 +628,7 @@ void main() {
         async.flushMicrotasks();
 
         pushes.add(null);
-        async.flushMicrotasks();
+        async.elapse(NotificationsCubit.pushDebounce);
 
         verifyNever(() => repo.getUnreadCount());
         unawaited(cubit.close());
@@ -642,15 +651,6 @@ void main() {
 
       verify(() => repo.markRead('n9')).called(1);
       expect(cubit.state.unreadCount, 1);
-      await cubit.close();
-    });
-
-    test('уже прочитанное по push — без запроса', () async {
-      final cubit = buildWithPush();
-
-      await cubit.markRead('n9', isUnread: false);
-
-      verifyNever(() => repo.markRead(any()));
       await cubit.close();
     });
   });

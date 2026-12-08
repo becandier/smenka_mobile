@@ -16,27 +16,6 @@ const _openMessageType = 'smenka:push-open';
 /// Имя блокировки регистрации устройства, общей для вкладок.
 const _registrationLock = 'smenka-web-push-registration';
 
-/// id уведомления из адреса, с которым service worker открыл окно. Забирается
-/// в `main()` до старта роутера ([captureWebPushLaunch]).
-String? _launchNotificationId;
-
-/// Вызывается из `main()` до `runApp`: забирает `push_notification_id` из
-/// адреса и стирает его через `history.replaceState`, пока роутер не прочитал
-/// стартовый путь. Иначе F5 повторил бы переход, а параметр остался бы в
-/// адресе текущего экрана.
-void captureWebPushLaunch() {
-  final param = takePushLaunchParam(Uri.base);
-  if (param == null) return;
-  _launchNotificationId = param.notificationId;
-  try {
-    final history = web.window.history;
-    history.replaceState(history.state, '', param.cleanUrl);
-  } on Object {
-    // Адрес не переписали — переход всё равно выполнится, лишь F5 его
-    // повторит.
-  }
-}
-
 /// Web-реализация web push: FCM-токен через `firebase_messaging`, разрешение
 /// и сообщения service worker через DOM.
 ///
@@ -150,11 +129,7 @@ class WebPushPlatform implements WebPushPlatformApi {
   Stream<WebPushEvent> get events => _events.stream;
 
   @override
-  String? takeLaunchNotificationId() {
-    final id = _launchNotificationId;
-    _launchNotificationId = null;
-    return id;
-  }
+  String? takeLaunchNotificationId() => takeWebPushLaunchNotificationId();
 
   @override
   void start() {

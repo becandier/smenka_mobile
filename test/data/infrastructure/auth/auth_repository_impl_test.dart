@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -10,6 +12,7 @@ import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasourc
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/dto/_dto.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/repositories/auth_repository_impl.dart';
 
+import '../../../support/fake_web_push_platform.dart';
 import '../../../support/test_jwt.dart';
 
 class _MockAuthDataSource extends Mock implements AuthDataSource {}
@@ -35,6 +38,8 @@ void main() {
   late _MockAuthDataSource dataSource;
   late AuthTokenStorage tokens;
   late AuthStateNotifier authNotifier;
+  late PushDeviceStorage push;
+  late FakeWebPushPlatform pushPlatform;
   late AuthRepositoryImpl repository;
 
   setUp(() async {
@@ -67,10 +72,14 @@ void main() {
     when(
       () => dataSource.logout(refreshToken: any(named: 'refreshToken')),
     ).thenAnswer((_) async {});
+    push = PushDeviceStorage(prefs: await SharedPreferences.getInstance());
+    pushPlatform = FakeWebPushPlatform();
     repository = AuthRepositoryImpl(
       dataSource: dataSource,
       tokenStorage: tokens,
       authNotifier: authNotifier,
+      pushDeviceStorage: push,
+      pushPlatform: pushPlatform,
     );
   });
 
@@ -148,28 +157,23 @@ void main() {
   });
 
   group('logout и web push', () {
-    late PushDeviceStorage push;
-
-    setUp(() async {
-      push = PushDeviceStorage(prefs: await SharedPreferences.getInstance());
+    setUp(() {
       when(
         () => dataSource.logout(
           refreshToken: any(named: 'refreshToken'),
           pushToken: any(named: 'pushToken'),
         ),
       ).thenAnswer((_) async {});
-      repository = AuthRepositoryImpl(
-        dataSource: dataSource,
-        tokenStorage: tokens,
-        authNotifier: authNotifier,
-        pushDeviceStorage: push,
-      );
     });
 
-    test('передаёт push_token и забывает устройство, «Не сейчас» '
-        'остаётся', () async {
-      await push.saveDevice(id: 'device-1', token: 'fcm-token');
-      await push.setDisabledByUser(disabled: true);
+    test('передаёт push_token своего устройства; флаг «выключено» и '
+        '«Не сейчас» не трогает', () async {
+      await push.saveDevice(
+        id: 'device-1',
+        token: 'fcm-token',
+        userId: 'user-x',
+      );
+      await push.setDisabledFor('user-x', disabled: true);
       final snoozed = DateTime.utc(2026, 12, 15);
       await push.snoozeBanner(snoozed);
 
@@ -178,10 +182,10 @@ void main() {
       verify(
         () => dataSource.logout(refreshToken: r1, pushToken: 'fcm-token'),
       ).called(1);
-      expect(push.deviceId, isNull);
-      expect(push.token, isNull);
-      // Дефолт для следующего аккаунта — push включён.
-      expect(push.isDisabledByUser, isFalse);
+      expect(pushPlatform.exclusiveRuns, 1);
+      // Отписку и очистку устройства делает PushCubit на любой выход.
+      expect(pushPlatform.deleteTokenCalls, 0);
+      expect(push.isDisabledFor('user-x'), isTrue);
       expect(push.bannerSnoozedUntil, snoozed);
     });
 
@@ -191,6 +195,7 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'push_device_id': 'device-2',
         'push_device_token': 'fcm-token-2',
+        'push_device_user_id': 'user-x',
       });
 
       await repository.logout();
@@ -198,7 +203,6 @@ void main() {
       verify(
         () => dataSource.logout(refreshToken: r1, pushToken: 'fcm-token-2'),
       ).called(1);
-      expect(push.token, isNull);
     });
 
     test('устройства нет → push_token не отправляется', () async {
@@ -207,18 +211,70 @@ void main() {
       verify(() => dataSource.logout(refreshToken: r1)).called(1);
     });
 
-    test('другая вкладка вошла другим аккаунтом → её устройство не '
-        'трогаем', () async {
-      localStorage
-        ..[_accessKey] = y1
-        ..[_refreshKey] = ry;
-      await push.saveDevice(id: 'device-y', token: 'fcm-token');
+    test('устройство записано за другим пользователем → его токен не '
+        'передаём', () async {
+      await push.saveDevice(id: 'device-y', token: 'fcm-y', userId: 'user-y');
 
       await repository.logout();
 
       verify(() => dataSource.logout(refreshToken: r1)).called(1);
-      expect(push.deviceId, 'device-y');
-      expect(push.token, 'fcm-token');
+    });
+
+    test('другая вкладка вошла другим аккаунтом → без push_token', () async {
+      localStorage
+        ..[_accessKey] = y1
+        ..[_refreshKey] = ry;
+      await push.saveDevice(id: 'device-x', token: 'fcm-x', userId: 'user-x');
+
+      await repository.logout();
+
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
+    });
+
+    test('выход во время первой регистрации ждёт её и передаёт её '
+        'токен', () async {
+      final registered = Completer<void>();
+      final registration = pushPlatform.runExclusive(() async {
+        await registered.future;
+        await push.saveDevice(
+          id: 'device-1',
+          token: 'fcm-new',
+          userId: 'user-x',
+        );
+      });
+
+      final logout = repository.logout();
+      await Future<void>.delayed(Duration.zero);
+      expect(authNotifier.isAuthenticated, isTrue);
+
+      registered.complete();
+      await registration;
+      await logout;
+
+      expect(authNotifier.isAuthenticated, isFalse);
+      verify(
+        () => dataSource.logout(refreshToken: r1, pushToken: 'fcm-new'),
+      ).called(1);
+    });
+
+    test('регистрация зависла → выход не ждёт дольше таймаута', () async {
+      repository = AuthRepositoryImpl(
+        dataSource: dataSource,
+        tokenStorage: tokens,
+        authNotifier: authNotifier,
+        pushDeviceStorage: push,
+        pushPlatform: pushPlatform,
+        pushTokenWait: const Duration(milliseconds: 20),
+      );
+      final stuck = Completer<void>();
+      addTearDown(stuck.complete);
+      unawaited(pushPlatform.runExclusive(() => stuck.future));
+
+      final result = await repository.logout();
+
+      expect(result, isA<TaskSuccess<void>>());
+      expect(authNotifier.isAuthenticated, isFalse);
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
     });
   });
 

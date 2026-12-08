@@ -52,6 +52,3 @@ class WebPushPlatform implements WebPushPlatformApi {
   @override
   Future<void> dispose() async {}
 }
-
-/// На native окно не открывается service worker'ом — нечего забирать.
-void captureWebPushLaunch() {}

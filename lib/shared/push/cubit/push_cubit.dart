@@ -7,6 +7,7 @@ import 'package:smenka_mobile/core/push/web_push_platform_api.dart';
 import 'package:smenka_mobile/core/services/app_foreground.dart';
 import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
+import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 import 'package:smenka_mobile/data/domain/push/_push.dart';
 import 'package:smenka_mobile/shared/push/cubit/push_state.dart';
 
@@ -16,7 +17,8 @@ import 'package:smenka_mobile/shared/push/cubit/push_state.dart';
 /// читают одно состояние.
 ///
 /// Независим от других кубитов: [PushRepository], [PushDeviceStorage],
-/// доменный [AuthStateNotifier], платформенные [WebPushPlatformApi] и
+/// доменный [AuthStateNotifier] с пользователем сессии (`sub` JWT,
+/// `AuthRepository.currentUserId`), платформенные [WebPushPlatformApi] и
 /// [AppForegroundSource]. На native ([WebPushPlatformApi.isWeb] = `false`)
 /// остаётся в пустом состоянии.
 class PushCubit extends Cubit<PushState> {
@@ -24,12 +26,14 @@ class PushCubit extends Cubit<PushState> {
     required PushRepository repository,
     required PushDeviceStorage storage,
     required AuthStateNotifier authNotifier,
+    required String? Function() currentUserId,
     required WebPushPlatformApi platform,
     AppForegroundSource? foreground,
     DateTime Function()? now,
   }) : _repository = repository,
        _storage = storage,
        _authNotifier = authNotifier,
+       _currentUserId = currentUserId,
        _platform = platform,
        _now = now ?? DateTime.now,
        super(const PushState()) {
@@ -50,6 +54,7 @@ class PushCubit extends Cubit<PushState> {
   final PushRepository _repository;
   final PushDeviceStorage _storage;
   final AuthStateNotifier _authNotifier;
+  final String? Function() _currentUserId;
   final WebPushPlatformApi _platform;
   final DateTime Function() _now;
 
@@ -68,11 +73,19 @@ class PushCubit extends Cubit<PushState> {
   int _session = 0;
   bool _wasAuthenticated = false;
 
+  /// Пользователь сессии: флаг «выключено» и владелец устройства хранятся
+  /// по нему.
+  String? _userId;
+
   /// Идущая регистрация и её сессия: повторный вызов в той же сессии
   /// (возврат во вкладку, «Включить» во время автоматической регистрации)
   /// ждёт её же. Регистрация прошлой сессии новую не заменяет.
   Future<ApiException?>? _registration;
   int _registrationSession = -1;
+
+  /// Идущая загрузка конфига и её сессия — по тому же правилу.
+  Future<void>? _bootstrapping;
+  int _bootstrapSession = -1;
 
   void _init(AppForegroundSource? foreground) {
     if (!_platform.isWeb) return;
@@ -97,7 +110,14 @@ class PushCubit extends Cubit<PushState> {
 
     _authNotifier.addListener(_onAuthChanged);
     _wasAuthenticated = _authNotifier.isAuthenticated;
-    if (_wasAuthenticated) unawaited(_bootstrap());
+    if (_wasAuthenticated) {
+      _userId = _currentUserId();
+      _startBootstrap();
+    } else if (_authNotifier.state is AuthStateUnauthenticated) {
+      // Выход случился без приложения (refresh истёк, пока оно было
+      // закрыто) или очистка не завершилась.
+      unawaited(_forgetDevice(null));
+    }
   }
 
   bool _isStale(int session) => isClosed || session != _session;
@@ -133,11 +153,13 @@ class PushCubit extends Cubit<PushState> {
     _wasAuthenticated = authenticated;
     _session++;
     _vapidKey = null;
+    final departedUserId = _userId;
+    _userId = authenticated ? _currentUserId() : null;
 
     if (!authenticated) {
-      // Устройство вышедшего отвязано в AuthRepositoryImpl.logout. Нажатие,
-      // которое ещё не открыто, остаётся: его откроют после входа (чужое
-      // уведомление приведёт в ленту).
+      // Флаг «выключено» вышедшего остаётся в хранилище — состояние ждёт
+      // следующего входа. Нажатие, которое ещё не открыто, тоже остаётся:
+      // его откроют после входа (чужое уведомление приведёт в ленту).
       emit(
         state.copyWith(
           serverEnabled: null,
@@ -145,9 +167,51 @@ class PushCubit extends Cubit<PushState> {
           isDisabledByUser: false,
         ),
       );
+      unawaited(_forgetDevice(departedUserId));
       return;
     }
-    unawaited(_bootstrap());
+    _startBootstrap();
+  }
+
+  /// Любой выход — по кнопке, вынужденный (refresh отклонён) или без
+  /// приложения — отписывает браузер от push и стирает устройство локально:
+  /// оно не должно остаться за вышедшим. Сервер отвязывает устройство по
+  /// `push_token` из `POST /auth/logout`; если выход прошёл без сервера,
+  /// удалит его по `UNREGISTERED` при первой отправке. Следующий вход
+  /// зарегистрирует устройство с новым токеном.
+  ///
+  /// Под блокировкой регистрации: устройство, которое другая вкладка уже
+  /// записала за другим пользователем, не трогаем.
+  Future<void> _forgetDevice(String? departedUserId) async {
+    try {
+      await _platform.runExclusive(() async {
+        await _storage.reload();
+        if (_storage.deviceId == null && _storage.token == null) return;
+        final owner = _storage.deviceUserId;
+        if (owner != null &&
+            departedUserId != null &&
+            owner != departedUserId) {
+          return;
+        }
+        await _deleteTokenQuietly();
+        await _storage.clearDevice();
+      });
+    } on Object {
+      // Хранилище или блокировка недоступны — устройство вычистит
+      // следующий выход.
+    }
+  }
+
+  void _startBootstrap() {
+    if (_bootstrapping != null && _bootstrapSession == _session) return;
+    final bootstrapping = _bootstrap();
+    _bootstrapping = bootstrapping;
+    _bootstrapSession = _session;
+    unawaited(
+      bootstrapping.whenComplete(() {
+        if (identical(_bootstrapping, bootstrapping)) _bootstrapping = null;
+      }),
+    );
   }
 
   /// После входа и при запуске: конфиг сервера, поддержка браузера и
@@ -171,7 +235,7 @@ class PushCubit extends Cubit<PushState> {
         serverEnabled: config.isSuccess ? vapidKey != null : null,
         permission: _platform.permission,
         isRegistered: _storage.deviceId != null,
-        isDisabledByUser: _storage.isDisabledByUser,
+        isDisabledByUser: _storage.isDisabledFor(_userId),
         isBannerSnoozed: _isBannerSnoozed(),
       ),
     );
@@ -187,6 +251,12 @@ class PushCubit extends Cubit<PushState> {
   /// тогда регистрируем устройство сразу.
   void _onForegroundChanged(bool isForeground) {
     if (!isForeground || isClosed || !_authNotifier.isAuthenticated) return;
+    // Конфиг не загрузился (сеть на старте) — пробуем снова: без него нет ни
+    // регистрации, ни плашки, ни переключателя.
+    if (state.serverEnabled == null) {
+      _startBootstrap();
+      return;
+    }
     final permission = _platform.permission;
     final permissionChanged = permission != state.permission;
     final isBannerSnoozed = _isBannerSnoozed();
@@ -221,7 +291,7 @@ class PushCubit extends Cubit<PushState> {
         emit(state.copyWith(permission: permission));
         if (permission != WebPushPermission.granted) return null;
       }
-      await _storage.setDisabledByUser(disabled: false);
+      await _storage.setDisabledFor(_userId, disabled: false);
       if (_isStale(session)) return null;
       emit(state.copyWith(isDisabledByUser: false));
       return await _register(session);
@@ -232,8 +302,10 @@ class PushCubit extends Cubit<PushState> {
 
   /// Выключение в профиле: `DELETE /push/devices/{id}`, `deleteToken()` и
   /// флаг «выключено пользователем» — пока он стоит, устройство не
-  /// регистрируется при запуске. При ошибке сети состояние не меняется
-  /// (переключатель остаётся включённым) и возвращается ошибка.
+  /// регистрируется при запуске. Флаг — у этого пользователя: другой
+  /// аккаунт на том же устройстве получает push по умолчанию. При ошибке
+  /// сети состояние не меняется (переключатель остаётся включённым) и
+  /// возвращается ошибка.
   Future<ApiException?> disable() async {
     if (state.isBusy) return null;
     final session = _session;
@@ -264,18 +336,23 @@ class PushCubit extends Cubit<PushState> {
         return error;
       }
     }
-    try {
-      await _platform.deleteToken();
-    } on Object {
-      // Сервер устройство уже забыл и на этот токен не шлёт; подписка
-      // браузера останется до следующего включения, которое её обновит.
-    }
+    // Сервер устройство уже забыл и на этот токен не шлёт; не отписанная
+    // подписка браузера обновится при следующем включении.
+    await _deleteTokenQuietly();
     await _storage.clearDevice();
-    await _storage.setDisabledByUser(disabled: true);
+    await _storage.setDisabledFor(_userId, disabled: true);
     if (!_isStale(session)) {
       emit(state.copyWith(isRegistered: false, isDisabledByUser: true));
     }
     return null;
+  }
+
+  Future<void> _deleteTokenQuietly() async {
+    try {
+      await _platform.deleteToken();
+    } on Object {
+      // Отписка — страховка, её сбой ничего не ломает.
+    }
   }
 
   /// «Не сейчас» на плашке: скрыть на [bannerSnooze] для всех вкладок.
@@ -306,6 +383,18 @@ class PushCubit extends Cubit<PushState> {
     final vapidKey = _vapidKey;
     if (vapidKey == null) return null;
     return _platform.runExclusive(() async {
+      // Пока ждали блокировку, push могли выключить в другой вкладке.
+      await _storage.reload();
+      if (_isStale(session)) return null;
+      if (_storage.isDisabledFor(_userId)) {
+        emit(
+          state.copyWith(
+            isDisabledByUser: true,
+            isRegistered: _storage.deviceId != null,
+          ),
+        );
+        return null;
+      }
       final String token;
       try {
         token = await _platform.getToken(vapidKey: vapidKey);
@@ -322,11 +411,22 @@ class PushCubit extends Cubit<PushState> {
         platform: PushDevicePlatform.web,
         userAgent: _platform.userAgent,
       );
+      if (session != _session && result.isSuccess) {
+        // Вышли, пока шла запись: logout этого устройства ещё не знал и
+        // push_token не передал. Отписка браузера — FCM ответит серверу
+        // UNREGISTERED, и устройство вышедшего удалится.
+        await _deleteTokenQuietly();
+        return null;
+      }
       if (_isStale(session)) return null;
       switch (result) {
         case TaskSuccess(:final data):
           try {
-            await _storage.saveDevice(id: data.id, token: token);
+            await _storage.saveDevice(
+              id: data.id,
+              token: token,
+              userId: _userId,
+            );
           } on Object {
             // Сервер устройство уже знает; без локальной записи его не
             // удастся выключить до следующего запуска, но push работает.

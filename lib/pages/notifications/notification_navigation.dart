@@ -58,8 +58,7 @@ Future<void> openNotificationFromPush(
   );
   if (!context.mounted) return;
 
-  final decision = decidePushOpen(result);
-  final notification = decision.notification;
+  final notification = result.dataOrNull;
   if (notification != null && !notification.isRead) {
     unawaited(
       context.read<NotificationsCubit>().markRead(
@@ -68,7 +67,7 @@ Future<void> openNotificationFromPush(
       ),
     );
   }
-  switch (decision) {
+  switch (decidePushOpen(result)) {
     case PushOpenTarget(:final notification):
       await navigateForNotification(context, notification);
     case PushOpenFeed(:final error):

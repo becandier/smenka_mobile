@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:smenka_mobile/core/push/web_push_platform_api.dart';
-import 'package:smenka_mobile/core/services/app_foreground.dart';
 
 /// Управляемый браузер для тестов web push: на VM настоящий
 /// `WebPushPlatform` — заглушка без web.
@@ -74,10 +73,30 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
   @override
   Future<void> deleteToken() async => deleteTokenCalls++;
 
+  /// Вызывается, когда «получена» блокировка, до действия: так тест
+  /// моделирует другую вкладку, успевшую что-то записать.
+  void Function()? beforeExclusive;
+
+  /// Освобождение последнего запрошенного действия. Свободная блокировка —
+  /// `null`: готовый Future из `setUp` жил бы в другой зоне, и
+  /// `testWidgets`/`fakeAsync` не дождались бы его.
+  Future<void>? _lockTail;
+
+  /// Как Web Locks: действия выполняются по одному, в порядке запроса.
   @override
-  Future<T> runExclusive<T>(Future<T> Function() action) {
+  Future<T> runExclusive<T>(Future<T> Function() action) async {
     exclusiveRuns++;
-    return action();
+    final previous = _lockTail;
+    final released = Completer<void>();
+    _lockTail = released.future;
+    try {
+      if (previous != null) await previous;
+      beforeExclusive?.call();
+      return await action();
+    } finally {
+      released.complete();
+      if (identical(_lockTail, released.future)) _lockTail = null;
+    }
   }
 
   @override
@@ -95,32 +114,4 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
 
   @override
   Future<void> dispose() => _events.close();
-}
-
-/// Передний план под управлением теста.
-class FakeForeground implements AppForegroundSource {
-  final StreamController<bool> _changes = StreamController<bool>.broadcast();
-
-  @override
-  bool isForeground = true;
-
-  bool disposed = false;
-
-  void hide() => _set(value: false);
-
-  void show() => _set(value: true);
-
-  void _set({required bool value}) {
-    isForeground = value;
-    _changes.add(value);
-  }
-
-  @override
-  Stream<bool> get changes => _changes.stream;
-
-  @override
-  void dispose() {
-    disposed = true;
-    unawaited(_changes.close());
-  }
 }

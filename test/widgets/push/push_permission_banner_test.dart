@@ -13,6 +13,7 @@ import 'package:smenka_mobile/l10n/app_localizations.dart';
 import 'package:smenka_mobile/shared/push/_push.dart';
 import 'package:smenka_mobile/widgets/push_permission_banner.dart';
 
+import '../../support/fake_app_foreground.dart';
 import '../../support/fake_web_push_platform.dart';
 
 class _MockPushRepository extends Mock implements PushRepository {}
@@ -59,8 +60,9 @@ void main() {
       storage: storage,
       authNotifier: AuthStateNotifier()
         ..setState(const AuthState.authenticated()),
+      currentUserId: () => 'user-a',
       platform: platform,
-      foreground: FakeForeground(),
+      foreground: FakeAppForeground(),
     );
     addTearDown(cubit.close);
     await tester.pumpWidget(

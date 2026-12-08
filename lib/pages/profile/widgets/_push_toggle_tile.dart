@@ -74,18 +74,6 @@ class _PushToggleTile extends StatelessWidget {
 
   static void _onChanged(BuildContext context, {required bool enable}) {
     final cubit = context.read<PushCubit>();
-    final request = enable ? cubit.enable() : cubit.disable();
-    unawaited(
-      request.then((error) {
-        if (error == null || !context.mounted) return;
-        context.modals.showError(
-          localizedErrorMessage(
-            context,
-            code: error.code,
-            fallback: error.message,
-          ),
-        );
-      }),
-    );
+    showPushActionError(context, enable ? cubit.enable() : cubit.disable());
   }
 }
