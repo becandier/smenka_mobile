@@ -3214,6 +3214,12 @@ abstract class AppLocalizations {
   /// **'Сейчас не рабочее время по графику. Попробуйте позже'**
   String get errorScheduleWindowClosed;
 
+  /// No description provided for @errorPersonalShiftNotConfirmed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вы состоите в организации — смена начнётся в ней. Проверьте выбор и нажмите «Начать» ещё раз'**
+  String get errorPersonalShiftNotConfirmed;
+
   /// No description provided for @errorOvertimeAlreadyRequested.
   ///
   /// In ru, this message translates to:

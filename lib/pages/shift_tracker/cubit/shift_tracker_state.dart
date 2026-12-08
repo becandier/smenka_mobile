@@ -154,9 +154,10 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
 
   /// Организация активной смены. НЕ то же самое, что [selectedOrganization]:
   /// при холодном старте с уже активной орг-сменой предвыбор контекста
-  /// (`_maybePreselectContext`) сознательно не трогает `selectedOrganizationId`
-  /// (это поле селектора idle-экрана) — поэтому таймзону для планового
-  /// времени активной смены резолвим напрямую по `activeShift.organizationId`.
+  /// (`ShiftTrackerCubit._ensureContextSelection`) сознательно не трогает
+  /// `selectedOrganizationId` (это поле селектора idle-экрана) — поэтому
+  /// таймзону для планового времени активной смены резолвим напрямую по
+  /// `activeShift.organizationId`.
   Organization? get activeShiftOrganization {
     final orgId = activeShift.data?.organizationId;
     if (orgId == null) return null;
@@ -246,11 +247,23 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
     earlyStartMinutes: earlyStartMinutes,
   );
 
+  /// Организации загружены и доступны, а выбранной среди них нет:
+  /// предвыбор ещё не применён (кратковременно, до конца `_init`) либо
+  /// выбранная организация только что пропала. Idle-экран вместо названия
+  /// показывает заглушку, а «Начать» заблокирована: обычный старт никогда не
+  /// уходит без `organization_id`, пока клиент знает о членстве
+  /// (shift_personal_guard, A1/A5).
+  bool get awaitsOrganizationSelection =>
+      hasOrganizations && selectedOrganization == null;
+
   /// Можно ли начать смену: точка (если обязательна) и график (если
   /// обязателен по количеству доступных вариантов) должны быть выбраны;
   /// пока список графиков грузится — старт недоступен. Для персональной
   /// смены графики не проверяются вовсе (shift_quick_start не меняется).
+  /// При доступных организациях без выбранной старт закрыт
+  /// ([awaitsOrganizationSelection]).
   bool get canStartShift =>
+      !awaitsOrganizationSelection &&
       (!requiresWorkLocation || selectedWorkLocation != null) &&
       (!isOrgShift ||
           (!schedulesLoading &&

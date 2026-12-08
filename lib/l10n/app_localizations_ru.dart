@@ -1745,6 +1745,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Сейчас не рабочее время по графику. Попробуйте позже';
 
   @override
+  String get errorPersonalShiftNotConfirmed =>
+      'Вы состоите в организации — смена начнётся в ней. Проверьте выбор и нажмите «Начать» ещё раз';
+
+  @override
   String get errorOvertimeAlreadyRequested =>
       'Заявка по этой смене уже отправлена';
 
