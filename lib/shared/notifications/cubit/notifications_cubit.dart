@@ -33,7 +33,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
     Duration pollInterval = defaultPollInterval,
   }) : _repository = repository,
        _authNotifier = authNotifier,
-       _foreground = foreground ?? LifecycleAppForegroundSource(),
+       _foreground = foreground ?? createAppForegroundSource(),
        _pollInterval = pollInterval,
        super(const NotificationsState()) {
     _foregroundSubscription = _foreground.changes.listen((_) => _syncPolling());

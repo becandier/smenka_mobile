@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:smenka_mobile/core/services/page_visibility/page_visibility.dart';
 
 /// Источник сигнала «приложение на переднем плане» для фоновых опросов
 /// (`checklist_notifications`: счётчик непрочитанных).
@@ -19,17 +20,63 @@ abstract interface class AppForegroundSource {
   void dispose();
 }
 
-/// Передний план по [AppLifecycleState] — одна реализация на web и native.
+/// Источник переднего плана для текущей платформы: на web — Page Visibility
+/// API документа ([PageVisibilityForegroundSource]), на native —
+/// [LifecycleAppForegroundSource].
 ///
-/// На web движок Flutter сам транслирует Page Visibility API в жизненный
-/// цикл: `visibilitychange` → `hidden`/`resumed`, а `blur`/`focus` окна →
-/// `inactive`/`resumed` (`_BrowserAppLifecycleState` в web-движке). Поэтому
-/// отдельный JS-interop не нужен.
+/// Почему на web не жизненный цикл: движок Flutter стартует в `resumed`, даже
+/// если вкладку открыли в фоне, и отбрасывает событие, совпадающее с текущим
+/// состоянием. Такая вкладка опрашивала бы сервер, а когда её покажут,
+/// `visibilitychange` превратится в `resumed == resumed` и до приложения не
+/// дойдёт. `document.visibilityState` честен с первого кадра.
+AppForegroundSource createAppForegroundSource() {
+  final pageVisibility = createPageVisibility();
+  if (pageVisibility != null) {
+    return PageVisibilityForegroundSource(pageVisibility);
+  }
+  return LifecycleAppForegroundSource();
+}
+
+/// Передний план по Page Visibility API (web): вкладка видима — опрашиваем,
+/// даже если окно без фокуса.
+class PageVisibilityForegroundSource implements AppForegroundSource {
+  PageVisibilityForegroundSource(this._visibility)
+    : _isForeground = _visibility.isVisible {
+    _subscription = _visibility.changes.listen((_) => _sync());
+  }
+
+  final PageVisibility _visibility;
+  final StreamController<bool> _changes = StreamController<bool>.broadcast();
+  late final StreamSubscription<void> _subscription;
+  bool _isForeground;
+
+  @override
+  bool get isForeground => _isForeground;
+
+  @override
+  Stream<bool> get changes => _changes.stream;
+
+  void _sync() {
+    final next = _visibility.isVisible;
+    if (next == _isForeground) return;
+    _isForeground = next;
+    _changes.add(next);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription.cancel());
+    _visibility.dispose();
+    unawaited(_changes.close());
+  }
+}
+
+/// Передний план по [AppLifecycleState] (native).
 ///
 /// Передним планом считаются `resumed` и `inactive` (см.
 /// [isForegroundLifecycleState]): `inactive` — приложение видно, но без
-/// фокуса (окно браузера рядом с другим, шторка уведомлений). Уход в фон на
-/// всех платформах проходит через `hidden`.
+/// фокуса (шторка уведомлений, режим нескольких окон). Уход в фон проходит
+/// через `hidden`.
 class LifecycleAppForegroundSource
     with WidgetsBindingObserver
     implements AppForegroundSource {
