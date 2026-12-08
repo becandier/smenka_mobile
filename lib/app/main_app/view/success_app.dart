@@ -218,6 +218,10 @@ class _SuccessAppState extends State<_SuccessApp> {
             create: (context) => NotificationsCubit(
               repository: context.read<NotificationRepository>(),
               authNotifier: widget.authNotifier,
+              // Push при видимом окне (web_push) — счётчик сразу.
+              pushReceived: _pushPlatform.events
+                  .where((event) => event is WebPushReceived)
+                  .map((_) {}),
             ),
           ),
           // Промо установки PWA (pwa_install_promo) — глобальный кубит: одно и

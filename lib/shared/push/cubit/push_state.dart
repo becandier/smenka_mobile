@@ -29,6 +29,10 @@ abstract class PushState with _$PushState {
 
     /// Пользователь выключил push на этом устройстве.
     @Default(false) bool isDisabledByUser,
+
+    /// Нажатие на push, которое ещё не открыто: шелл откроет его, как только
+    /// пользователь окажется в авторизованной зоне.
+    PushOpenRequest? pendingOpen,
   }) = _PushState;
 
   const PushState._();
@@ -40,4 +44,14 @@ abstract class PushState with _$PushState {
       isSupported &&
       permission == WebPushPermission.granted &&
       !isDisabledByUser;
+}
+
+/// Запрос открыть уведомление по нажатию на push. [sequence] отличает
+/// повторное нажатие на то же уведомление.
+@freezed
+abstract class PushOpenRequest with _$PushOpenRequest {
+  const factory PushOpenRequest({
+    required String notificationId,
+    required int sequence,
+  }) = _PushOpenRequest;
 }

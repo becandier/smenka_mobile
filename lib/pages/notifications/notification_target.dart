@@ -196,3 +196,50 @@ ChecklistReminderDecision decideChecklistReminder(
     ),
   },
 };
+
+/// Уведомление не найдено среди своих: удалено или принадлежит другому
+/// аккаунту (push пришёл аккаунту, который раньше входил на этом устройстве).
+const notificationNotFoundErrorCode = 'NOTIFICATION_NOT_FOUND';
+
+/// Что открыть по нажатию на push (`web_push`) после
+/// `GET /notifications/{id}`.
+sealed class PushOpenDecision {
+  const PushOpenDecision();
+
+  /// Своё уведомление — его отмечаем прочитанным.
+  AppNotification? get notification;
+}
+
+/// Своё уведомление с переходом — туда же, куда ведёт нажатие в ленте.
+final class PushOpenTarget extends PushOpenDecision {
+  const PushOpenTarget(this.notification);
+
+  @override
+  final AppNotification notification;
+}
+
+/// Открываем ленту:
+/// - уведомление информационное (перехода нет, а в ленте его текст виден
+///   целиком) — [notification] задан;
+/// - уведомление чужое или удалено — молча;
+/// - не загрузилось (сеть, 5xx) — с сообщением [error]; в ленте есть
+///   повтор.
+final class PushOpenFeed extends PushOpenDecision {
+  const PushOpenFeed({this.notification, this.error});
+
+  @override
+  final AppNotification? notification;
+
+  final ApiException? error;
+}
+
+PushOpenDecision decidePushOpen(Task<AppNotification> result) =>
+    switch (result) {
+      TaskSuccess(:final data) when resolveNotificationTarget(data) != null =>
+        PushOpenTarget(data),
+      TaskSuccess(:final data) => PushOpenFeed(notification: data),
+      TaskFailure(:final error)
+          when error.code == notificationNotFoundErrorCode =>
+        const PushOpenFeed(),
+      TaskFailure(:final error) => PushOpenFeed(error: error),
+    };

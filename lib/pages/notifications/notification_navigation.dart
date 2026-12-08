@@ -7,12 +7,13 @@ import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/router/app_modals.dart';
 import 'package:smenka_mobile/core/router/app_router.dart';
 import 'package:smenka_mobile/data/domain/checklist/_checklist.dart';
-import 'package:smenka_mobile/data/domain/notification/models/_models.dart';
+import 'package:smenka_mobile/data/domain/notification/_notification.dart';
 import 'package:smenka_mobile/data/domain/organization/repositories/organization_repository.dart';
 import 'package:smenka_mobile/data/domain/shift/repositories/shift_repository.dart';
 import 'package:smenka_mobile/l10n/error_localization.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
 import 'package:smenka_mobile/pages/notifications/notification_target.dart';
+import 'package:smenka_mobile/shared/notifications/_notifications.dart';
 
 /// Переход по тапу на уведомление. Разбор `type`/`payload` — в
 /// [resolveNotificationTarget] (чистая логика, покрыта тестами); здесь —
@@ -38,6 +39,50 @@ Future<void> navigateForNotification(
       await _navigateToChecklistFill(context, target);
     case null:
       break;
+  }
+}
+
+/// Открытие уведомления по нажатию на push (`web_push`): своё уведомление
+/// отмечается прочитанным и ведёт туда же, куда нажатие в ленте; чужое,
+/// информационное или не загрузившееся — в ленту. Решение — в
+/// [decidePushOpen] (покрыто тестами), здесь только исполнение.
+///
+/// [context] — контекст под роутером (шелл `MainRouterPage`): сюда попадают
+/// только после входа.
+Future<void> openNotificationFromPush(
+  BuildContext context,
+  String notificationId,
+) async {
+  final result = await context.read<NotificationRepository>().getNotification(
+    notificationId,
+  );
+  if (!context.mounted) return;
+
+  final decision = decidePushOpen(result);
+  final notification = decision.notification;
+  if (notification != null && !notification.isRead) {
+    unawaited(
+      context.read<NotificationsCubit>().markRead(
+        notification.id,
+        isUnread: true,
+      ),
+    );
+  }
+  switch (decision) {
+    case PushOpenTarget(:final notification):
+      await navigateForNotification(context, notification);
+    case PushOpenFeed(:final error):
+      if (error != null) {
+        context.modals.showError(
+          localizedErrorMessage(
+            context,
+            code: error.code,
+            fallback: error.message,
+          ),
+        );
+      }
+      // navigate, а не push: если лента уже открыта, второй не будет.
+      unawaited(context.router.root.navigate(const NotificationsRoute()));
   }
 }
 

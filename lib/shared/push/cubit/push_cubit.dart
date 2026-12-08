@@ -45,6 +45,10 @@ class PushCubit extends Cubit<PushState> {
 
   AppForegroundSource? _foreground;
   StreamSubscription<bool>? _foregroundSubscription;
+  StreamSubscription<WebPushEvent>? _eventsSubscription;
+
+  /// Номер последнего запроса открыть уведомление.
+  int _openSequence = 0;
 
   /// VAPID-ключ из `GET /push/config` текущей сессии.
   String? _vapidKey;
@@ -63,14 +67,19 @@ class PushCubit extends Cubit<PushState> {
   void _init(AppForegroundSource? foreground) {
     if (!_platform.isWeb) return;
 
+    final launchNotificationId = _platform.takeLaunchNotificationId();
     emit(
       state.copyWith(
         isWeb: true,
         isIos: _platform.isIos,
         isStandalone: _platform.isStandalone,
         permission: _platform.permission,
+        pendingOpen: launchNotificationId == null
+            ? null
+            : _openRequest(launchNotificationId),
       ),
     );
+    _eventsSubscription = _platform.events.listen(_onEvent);
 
     final source = foreground ?? createAppForegroundSource();
     _foreground = source;
@@ -83,6 +92,30 @@ class PushCubit extends Cubit<PushState> {
 
   bool _isStale(int session) => isClosed || session != _session;
 
+  PushOpenRequest _openRequest(String notificationId) => PushOpenRequest(
+    notificationId: notificationId,
+    sequence: ++_openSequence,
+  );
+
+  void _onEvent(WebPushEvent event) {
+    if (isClosed) return;
+    switch (event) {
+      case WebPushOpened(:final notificationId):
+        emit(state.copyWith(pendingOpen: _openRequest(notificationId)));
+      case WebPushReceived():
+        // Счётчик обновляет NotificationsCubit по тому же событию.
+        break;
+    }
+  }
+
+  /// Шелл забирает запрос, чтобы открыть его ровно один раз. `false` —
+  /// запрос уже забран или его сменил более новый.
+  bool consumePendingOpen(PushOpenRequest request) {
+    if (state.pendingOpen != request) return false;
+    emit(state.copyWith(pendingOpen: null));
+    return true;
+  }
+
   void _onAuthChanged() {
     if (isClosed) return;
     final authenticated = _authNotifier.isAuthenticated;
@@ -92,7 +125,9 @@ class PushCubit extends Cubit<PushState> {
     _vapidKey = null;
 
     if (!authenticated) {
-      // Устройство вышедшего отвязано в AuthRepositoryImpl.logout.
+      // Устройство вышедшего отвязано в AuthRepositoryImpl.logout. Нажатие,
+      // которое ещё не открыто, остаётся: его откроют после входа (чужое
+      // уведомление приведёт в ленту).
       emit(
         state.copyWith(
           serverEnabled: null,
@@ -198,6 +233,7 @@ class PushCubit extends Cubit<PushState> {
     if (_platform.isWeb) _authNotifier.removeListener(_onAuthChanged);
     _foreground?.dispose();
     await _foregroundSubscription?.cancel();
+    await _eventsSubscription?.cancel();
     return super.close();
   }
 }

@@ -296,6 +296,90 @@ void main() {
     });
   });
 
+  group('нажатие на push', () {
+    test('холодный старт по push_notification_id → запрос открыть', () async {
+      platform.launchNotificationId = 'n-1';
+      final cubit = build();
+      await settle();
+
+      final request = cubit.state.pendingOpen;
+      expect(request?.notificationId, 'n-1');
+      // id забран: повторная сборка шелла его не откроет.
+      expect(platform.launchNotificationId, isNull);
+      await cubit.close();
+    });
+
+    test('сообщение SW открытому окну → запрос открыть', () async {
+      final cubit = build();
+      await settle();
+      expect(cubit.state.pendingOpen, isNull);
+
+      platform.emit(const WebPushOpened('n-2'));
+      await settle();
+
+      expect(cubit.state.pendingOpen?.notificationId, 'n-2');
+      await cubit.close();
+    });
+
+    test('повторное нажатие на то же уведомление — новый запрос', () async {
+      final cubit = build();
+      await settle();
+
+      platform.emit(const WebPushOpened('n-2'));
+      await settle();
+      final first = cubit.state.pendingOpen;
+      expect(first, isNotNull);
+      if (first == null) return;
+      expect(cubit.consumePendingOpen(first), isTrue);
+
+      platform.emit(const WebPushOpened('n-2'));
+      await settle();
+
+      expect(cubit.state.pendingOpen?.notificationId, 'n-2');
+      expect(cubit.state.pendingOpen, isNot(first));
+      await cubit.close();
+    });
+
+    test('запрос забирается ровно один раз', () async {
+      platform.launchNotificationId = 'n-1';
+      final cubit = build();
+      await settle();
+      final request = cubit.state.pendingOpen;
+      expect(request, isNotNull);
+      if (request == null) return;
+
+      expect(cubit.consumePendingOpen(request), isTrue);
+      expect(cubit.consumePendingOpen(request), isFalse);
+      expect(cubit.state.pendingOpen, isNull);
+      await cubit.close();
+    });
+
+    test('нажатие до входа ждёт входа и переживает его', () async {
+      authNotifier.setState(const AuthState.unauthenticated());
+      platform.launchNotificationId = 'n-1';
+      final cubit = build();
+      await settle();
+      expect(cubit.state.pendingOpen?.notificationId, 'n-1');
+
+      authNotifier.setState(const AuthState.authenticated());
+      await settle();
+
+      expect(cubit.state.pendingOpen?.notificationId, 'n-1');
+      await cubit.close();
+    });
+
+    test('push при видимом окне не трогает запрос открыть', () async {
+      final cubit = build();
+      await settle();
+
+      platform.emit(const WebPushReceived());
+      await settle();
+
+      expect(cubit.state.pendingOpen, isNull);
+      await cubit.close();
+    });
+  });
+
   test('close освобождает источник переднего плана', () async {
     final cubit = build();
     await settle();

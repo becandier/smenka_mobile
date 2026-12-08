@@ -30,6 +30,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
     required NotificationRepository repository,
     required AuthStateNotifier authNotifier,
     AppForegroundSource? foreground,
+    Stream<void>? pushReceived,
     Duration pollInterval = defaultPollInterval,
   }) : _repository = repository,
        _authNotifier = authNotifier,
@@ -37,6 +38,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
        _pollInterval = pollInterval,
        super(const NotificationsState()) {
     _foregroundSubscription = _foreground.changes.listen((_) => _syncPolling());
+    _pushSubscription = pushReceived?.listen((_) => _onPushReceived());
     _authNotifier.addListener(_onAuthChanged);
     // Первый запрос счётчика — сразу (бейдж на всех табах). Полная лента
     // лениво грузится при открытии `NotificationsPage` (см. [openFeed]) —
@@ -53,6 +55,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
   final Duration _pollInterval;
 
   StreamSubscription<bool>? _foregroundSubscription;
+  StreamSubscription<void>? _pushSubscription;
   Timer? _pollTimer;
 
   /// Сколько экземпляров ленты сейчас открыто ([openFeed]/[closeFeed]).
@@ -107,6 +110,15 @@ class NotificationsCubit extends Cubit<NotificationsState>
     _syncPolling();
   }
 
+  /// Push пришёл, пока окно видно (`web_push`): Firebase SDK переслал его
+  /// приложению вместо показа. Счётчик и открытую ленту обновляем сразу, не
+  /// дожидаясь опроса.
+  void _onPushReceived() {
+    if (isClosed || !_authNotifier.isAuthenticated) return;
+    unawaited(loadUnreadCount());
+    if (_openFeeds > 0) unawaited(loadFeed());
+  }
+
   Future<void> loadUnreadCount() async {
     final session = _session;
     final epoch = _unreadEpoch;
@@ -148,10 +160,17 @@ class NotificationsCubit extends Cubit<NotificationsState>
 
   /// Помечает уведомление прочитанным (по тапу) и синхронно обновляет ленту
   /// + бейдж, если уведомление было непрочитанным.
-  Future<void> markRead(String notificationId) async {
+  ///
+  /// [isUnread] — статус, известный вызывающему, когда уведомления нет в
+  /// загруженной ленте (открытие по push, `web_push`): `true` уменьшит
+  /// бейдж после успеха, `false` — запроса не будет. Без него статус берётся
+  /// из ленты.
+  Future<void> markRead(String notificationId, {bool? isUnread}) async {
     final current = state.feed.data.where((n) => n.id == notificationId);
-    final wasUnread = current.isNotEmpty && !current.first.isRead;
-    if (!wasUnread && current.isNotEmpty) {
+    final wasUnread = current.isNotEmpty
+        ? !current.first.isRead
+        : isUnread ?? false;
+    if (!wasUnread && (current.isNotEmpty || isUnread == false)) {
       return;
     }
 
@@ -220,6 +239,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
     // платформы не должна зависеть от того, когда досчитается cancel.
     _foreground.dispose();
     await _foregroundSubscription?.cancel();
+    await _pushSubscription?.cancel();
     return super.close();
   }
 }

@@ -277,4 +277,62 @@ void main() {
       );
     });
   });
+
+  group('decidePushOpen (web_push)', () {
+    test('своё уведомление с переходом → туда же, что из ленты', () {
+      final notification = _notification('test_assigned', {
+        'assignment_id': 'a-1',
+      });
+
+      expect(
+        decidePushOpen(Task.success(notification)),
+        isA<PushOpenTarget>().having(
+          (d) => d.notification,
+          'notification',
+          notification,
+        ),
+      );
+    });
+
+    test('информационное уведомление → лента, отметить прочитанным', () {
+      final notification = _notification('checklist_overdue', null);
+
+      expect(
+        decidePushOpen(Task.success(notification)),
+        isA<PushOpenFeed>()
+            .having((d) => d.notification, 'notification', notification)
+            .having((d) => d.error, 'error', isNull),
+      );
+    });
+
+    test('чужое или удалённое (NOTIFICATION_NOT_FOUND) → лента молча', () {
+      expect(
+        decidePushOpen(
+          const Task.failure(
+            ApiException.server(
+              message: 'Уведомление не найдено',
+              code: 'NOTIFICATION_NOT_FOUND',
+            ),
+          ),
+        ),
+        isA<PushOpenFeed>()
+            .having((d) => d.notification, 'notification', isNull)
+            .having((d) => d.error, 'error', isNull),
+      );
+    });
+
+    test('сеть или 5xx → лента и сообщение об ошибке', () {
+      const failure = ApiException.network(
+        message: 'Нет сети',
+        code: 'NETWORK_ERROR',
+      );
+
+      expect(
+        decidePushOpen(const Task.failure(failure)),
+        isA<PushOpenFeed>()
+            .having((d) => d.notification, 'notification', isNull)
+            .having((d) => d.error, 'error', failure),
+      );
+    });
+  });
 }

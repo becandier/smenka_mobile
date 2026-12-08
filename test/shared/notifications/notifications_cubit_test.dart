@@ -547,4 +547,111 @@ void main() {
       });
     });
   });
+
+  group('web push (web_push)', () {
+    const interval = NotificationsCubit.defaultPollInterval;
+    late StreamController<void> pushes;
+
+    setUp(() => pushes = StreamController<void>.broadcast());
+    tearDown(() => pushes.close());
+
+    NotificationsCubit buildWithPush() => NotificationsCubit(
+      repository: repo,
+      authNotifier: auth,
+      foreground: foreground,
+      pushReceived: pushes.stream,
+    );
+
+    test('push при видимом окне → счётчик сразу, не дожидаясь опроса', () {
+      fakeAsync((async) {
+        final cubit = buildWithPush();
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) async => const Task<int>.success(4));
+        pushes.add(null);
+        async.flushMicrotasks();
+
+        verify(() => repo.getUnreadCount()).called(1);
+        expect(cubit.state.unreadCount, 4);
+        // До следующего тика опроса ещё далеко.
+        async.elapse(interval - const Duration(seconds: 1));
+        verifyNever(() => repo.getUnreadCount());
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('открытая лента обновляется по push', () {
+      fakeAsync((async) {
+        when(
+          () => repo.getNotifications(
+            limit: any(named: 'limit'),
+            offset: any(named: 'offset'),
+          ),
+        ).thenAnswer((_) async => _page([_notification()]));
+        final cubit = buildWithPush();
+        unawaited(cubit.openFeed());
+        async.flushMicrotasks();
+        clearInteractions(repo);
+
+        pushes.add(null);
+        async.flushMicrotasks();
+
+        verify(
+          () => repo.getNotifications(
+            limit: any(named: 'limit'),
+            offset: any(named: 'offset'),
+          ),
+        ).called(1);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('без входа push счётчик не запрашивает', () {
+      fakeAsync((async) {
+        auth.setState(const AuthState.unauthenticated());
+        final cubit = buildWithPush();
+        async.flushMicrotasks();
+
+        pushes.add(null);
+        async.flushMicrotasks();
+
+        verifyNever(() => repo.getUnreadCount());
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('открытие по push: уведомления нет в ленте, isUnread → бейдж '
+        'уменьшается', () async {
+      when(
+        () => repo.getUnreadCount(),
+      ).thenAnswer((_) async => const Task<int>.success(2));
+      when(
+        () => repo.markRead('n9'),
+      ).thenAnswer((_) async => Task.success(_notification(id: 'n9')));
+      final cubit = buildWithPush();
+      await cubit.loadUnreadCount();
+
+      await cubit.markRead('n9', isUnread: true);
+
+      verify(() => repo.markRead('n9')).called(1);
+      expect(cubit.state.unreadCount, 1);
+      await cubit.close();
+    });
+
+    test('уже прочитанное по push — без запроса', () async {
+      final cubit = buildWithPush();
+
+      await cubit.markRead('n9', isUnread: false);
+
+      verifyNever(() => repo.markRead(any()));
+      await cubit.close();
+    });
+  });
 }
