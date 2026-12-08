@@ -87,6 +87,7 @@ void main() {
   PushCubit build({
     DateTime Function()? now,
     Duration browserTimeout = PushCubit.defaultBrowserTimeout,
+    Duration tokenTimeout = PushCubit.defaultTokenTimeout,
     List<Duration> retryDelays = PushCubit.defaultRegistrationRetryDelays,
   }) => PushCubit(
     repository: repository,
@@ -96,6 +97,7 @@ void main() {
     foreground: foreground,
     now: now,
     browserTimeout: browserTimeout,
+    tokenTimeout: tokenTimeout,
     registrationRetryDelays: retryDelays,
   );
 
@@ -817,7 +819,7 @@ void main() {
       platform
         ..permission = WebPushPermission.notDetermined
         ..tokenGate = Completer<void>();
-      final cubit = build(browserTimeout: timeout);
+      final cubit = build(browserTimeout: timeout, tokenTimeout: timeout);
       await settle();
 
       final error = await cubit.enable();
@@ -826,6 +828,49 @@ void main() {
       expect(cubit.state.isBusy, isFalse);
       // Следующее действие под блокировкой не ждёт зависший getToken.
       expect(await platform.runExclusive(() async => 'free'), 'free');
+      await cubit.close();
+    });
+
+    test('первый getToken дольше таймаута браузера, но в пределах своего '
+        '→ «Включить» проходит, всё это время загрузка', () async {
+      final gate = Completer<void>();
+      platform
+        ..permission = WebPushPermission.notDetermined
+        ..tokenGate = gate;
+      final cubit = build(browserTimeout: timeout, tokenTimeout: timeout * 20);
+      await settle();
+
+      final enabling = cubit.enable();
+      await Future<void>.delayed(timeout * 3);
+      expect(cubit.state.isBusy, isTrue);
+      gate.complete();
+      final error = await enabling;
+
+      expect(error, isNull);
+      expect(cubit.state.isRegistered, isTrue);
+      expect(cubit.state.isBusy, isFalse);
+      await cubit.close();
+    });
+
+    test('выключение во время первой подписки с долгим getToken → ждёт её '
+        'и выключает, а не PUSH_BUSY', () async {
+      when(
+        () => repository.deleteDevice(any()),
+      ).thenAnswer((_) async => const Task<void>.success(null));
+      final gate = platform.tokenGate = Completer<void>();
+      final cubit = build(browserTimeout: timeout, tokenTimeout: timeout * 20);
+      await settle();
+      expect(platform.getTokenCalls, 1);
+
+      final disabling = cubit.disable();
+      await Future<void>.delayed(timeout * 3);
+      expect(cubit.state.isBusy, isTrue);
+      gate.complete();
+      final error = await disabling;
+
+      expect(error, isNull);
+      verify(() => repository.deleteDevice('device-1')).called(1);
+      expect(cubit.state.toggle, PushToggle.off);
       await cubit.close();
     });
 
@@ -877,7 +922,7 @@ void main() {
           userAgent: any(named: 'userAgent'),
         ),
       ).thenAnswer((_) => stuck.future);
-      final cubit = build(browserTimeout: timeout);
+      final cubit = build(browserTimeout: timeout, tokenTimeout: timeout);
       await settle();
 
       final error = await cubit.disable();

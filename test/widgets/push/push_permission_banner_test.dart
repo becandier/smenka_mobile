@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,6 +107,30 @@ void main() {
 
     expect(platform.requestPermissionCalls, 1);
     expect(cubit.state.isRegistered, isTrue);
+    expect(find.text(l10n.pushBannerEnableText), findsNothing);
+  });
+
+  testWidgets('пока идёт включение → индикатор вместо «Включить», кнопка '
+      'неактивна', (tester) async {
+    final gate = platform.permissionGate = Completer<void>();
+    await pump(tester);
+
+    await tester.tap(find.text(l10n.pushBannerEnableAction));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text(l10n.pushBannerEnableAction), findsNothing);
+    final action = tester.widget<TextButton>(
+      find.ancestor(
+        of: find.byType(CircularProgressIndicator),
+        matching: find.byType(TextButton),
+      ),
+    );
+    expect(action.onPressed, isNull);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text(l10n.pushBannerEnableText), findsNothing);
   });
 

@@ -52,9 +52,14 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
   @override
   Future<bool> isSupported() async => supported;
 
+  /// Системный запрос разрешения открыт, пока тест не разрешит.
+  Completer<void>? permissionGate;
+
   @override
   Future<WebPushPermission> requestPermission() async {
     requestPermissionCalls++;
+    final gate = permissionGate;
+    if (gate != null) await gate.future;
     permission = permissionAnswer;
     return permissionAnswer;
   }

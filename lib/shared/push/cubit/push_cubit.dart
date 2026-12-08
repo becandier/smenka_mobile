@@ -29,6 +29,7 @@ class PushCubit extends Cubit<PushState> {
     AppForegroundSource? foreground,
     DateTime Function()? now,
     Duration browserTimeout = defaultBrowserTimeout,
+    Duration tokenTimeout = defaultTokenTimeout,
     List<Duration> registrationRetryDelays = defaultRegistrationRetryDelays,
   }) : _repository = repository,
        _storage = storage,
@@ -37,6 +38,7 @@ class PushCubit extends Cubit<PushState> {
        _platform = platform,
        _now = now ?? DateTime.now,
        _browserTimeout = browserTimeout,
+       _tokenTimeout = tokenTimeout,
        _retryDelays = registrationRetryDelays,
        super(const PushState()) {
     _init(foreground);
@@ -44,17 +46,24 @@ class PushCubit extends Cubit<PushState> {
 
   /// Клиентский код ошибки: браузер не выдал FCM-токен (FCM недоступен,
   /// сбой service worker, блокировка сети, не ответил за
-  /// [defaultBrowserTimeout]).
+  /// [defaultTokenTimeout]).
   static const tokenFailedCode = 'PUSH_TOKEN_FAILED';
 
   /// Клиентский код ошибки: выключение не дождалось идущей регистрации или
   /// блокировки push.
   static const busyCode = 'PUSH_BUSY';
 
-  /// Сколько ждём браузер (`getToken`, `deleteToken`) и идущую регистрацию
-  /// при выключении. Зависший FCM иначе держал бы Web Lock всех вкладок, а
-  /// переключатель — в `isBusy`.
+  /// Сколько ждём браузер (`deleteToken`, прямую отписку, закрытие
+  /// уведомлений) и захват блокировки при выключении; `getToken` —
+  /// [defaultTokenTimeout]. Зависший FCM иначе держал бы Web Lock всех
+  /// вкладок, а переключатель — в `isBusy`.
   static const defaultBrowserTimeout = Duration(seconds: 20);
+
+  /// Потолок `getToken`. Первый вызов на свежем профиле ставит service worker
+  /// и грузит скрипты gstatic — бывает дольше 20 с, а «Включить» не должно
+  /// падать и проходить только на повторе. UI всё это время показывает
+  /// загрузку (`isBusy`).
+  static const defaultTokenTimeout = Duration(seconds: 60);
 
   /// Паузы перед повторами регистрации после временной ошибки
   /// `POST /push/devices`. Дальше — только при возврате во вкладку.
@@ -84,6 +93,12 @@ class PushCubit extends Cubit<PushState> {
   final WebPushPlatformApi _platform;
   final DateTime Function() _now;
   final Duration _browserTimeout;
+  final Duration _tokenTimeout;
+
+  /// Сколько `disable()` ждёт идущую регистрацию: `getToken` и
+  /// `POST /push/devices`. Не меньше [_tokenTimeout], иначе выключение во
+  /// время первой подписки отдавало бы `PUSH_BUSY`.
+  Duration get _registrationWait => _tokenTimeout + _browserTimeout;
   final List<Duration> _retryDelays;
 
   /// Повтор регистрации после временной ошибки: таймер, номер следующей
@@ -439,7 +454,7 @@ class PushCubit extends Cubit<PushState> {
       if (running != null) {
         final finished = await running
             .then((_) => true)
-            .timeout(_browserTimeout, onTimeout: () => false);
+            .timeout(_registrationWait, onTimeout: () => false);
         if (!finished) return _busy;
       }
       if (_isStale(session)) return null;
@@ -578,7 +593,7 @@ class PushCubit extends Cubit<PushState> {
       try {
         token = await _platform
             .getToken(vapidKey: vapidKey)
-            .timeout(_browserTimeout);
+            .timeout(_tokenTimeout);
       } on Object catch (error) {
         return ApiException.server(
           message: error.toString(),

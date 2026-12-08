@@ -37,6 +37,7 @@ class PushPermissionBanner extends StatelessWidget {
         // Не async-замыкание: запрос разрешения уходит синхронно внутри
         // нажатия, как того требует iOS.
         onAction: isBusy ? null : () => _enable(context),
+        isLoading: isBusy,
       ),
       PushBanner.install => _BannerBody(
         icon: Icons.install_mobile_outlined,
@@ -75,12 +76,17 @@ class _BannerBody extends StatelessWidget {
     required this.text,
     required this.actionLabel,
     required this.onAction,
+    this.isLoading = false,
   });
 
   final IconData icon;
   final String text;
   final String actionLabel;
   final VoidCallback? onAction;
+
+  /// Действие идёт (включение ждёт `getToken` до минуты): индикатор вместо
+  /// подписи кнопки.
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +120,18 @@ class _BannerBody extends StatelessWidget {
                   onPressed: () => context.read<PushCubit>().snoozeBanner(),
                   child: Text(context.l10n.pushBannerLater),
                 ),
-                TextButton(onPressed: onAction, child: Text(actionLabel)),
+                TextButton(
+                  onPressed: onAction,
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator.adaptive(
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Text(actionLabel),
+                ),
               ],
             ),
           ],

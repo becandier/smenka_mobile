@@ -45,6 +45,19 @@ class _PushToggleTile extends StatelessWidget {
                       style: textTheme.bodyMedium,
                     ),
                   ),
+                  // Включение ждёт getToken до минуты (свежий профиль) —
+                  // показываем, что идёт работа.
+                  if (isBusy)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator.adaptive(
+                          strokeWidth: 2,
+                        ),
+                      ),
+                    ),
                   Switch.adaptive(
                     value: toggle == PushToggle.on,
                     // Не async-замыкание: при включении запрос разрешения
