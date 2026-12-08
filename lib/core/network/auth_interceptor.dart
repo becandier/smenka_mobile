@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:smenka_mobile/core/network/api_response_interceptor.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
 import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
@@ -21,25 +22,66 @@ import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 /// разлогином пара перечитывается из хранилища ([AuthTokenStorage.reload]):
 /// если её уже обновили, запрос повторяется с сохранённым access без
 /// ротации и без выхода.
+///
+/// Выход — только при окончательном отказе сервера в refresh (401
+/// `INVALID_TOKEN`). Сеть, таймаут, 5xx (502 от Caddy на автодеплое), 429 —
+/// временный сбой: токены не трогаем, исходный запрос завершается этой
+/// ошибкой, следующий попробует снова.
+///
+/// Refresh и повтор идут через отдельные экземпляры `Dio` без этого
+/// интерсептора. `QueuedInterceptor` обрабатывает ошибки строго по одной:
+/// повтор через основной `Dio`, если он падает, ставит свою ошибку в ту же
+/// очередь за текущей, а текущая ждёт повтор — дедлок, после которого
+/// зависает каждый упавший запрос приложения (доказано
+/// `test/core/network/auth_interceptor_real_dio_test.dart`).
 class AuthInterceptor extends QueuedInterceptor {
   AuthInterceptor({
     required AuthTokenStorage tokenStorage,
     required AuthStateNotifier authNotifier,
     required Dio dio,
     @visibleForTesting Dio? refreshDio,
+    @visibleForTesting Dio? retryDio,
   }) : _tokenStorage = tokenStorage,
        _authNotifier = authNotifier,
        _dio = dio,
-       _refreshDioOverride = refreshDio;
+       _refreshDioOverride = refreshDio,
+       _retryDioOverride = retryDio;
 
   final AuthTokenStorage _tokenStorage;
   final AuthStateNotifier _authNotifier;
+
+  /// Основной `Dio`, к которому подключён интерсептор: источник базовых
+  /// настроек и транспорта для [_refreshDio]/[_retryDio]. Запросы через него
+  /// отсюда не отправляются.
   final Dio _dio;
 
-  /// Тестовый сим: подменяет Dio для запроса `/auth/refresh`. В проде `null` —
-  /// используется отдельный «чистый» Dio без интерцепторов
-  /// (см. [_refreshTokens]).
   final Dio? _refreshDioOverride;
+  final Dio? _retryDioOverride;
+
+  /// `/auth/refresh`: без интерсепторов, конверт разворачивается вручную
+  /// (см. [_refreshTokens]). Создаётся при первом refresh, когда настройки
+  /// основного `Dio` уже заданы.
+  late final Dio _refreshDio =
+      _refreshDioOverride ??
+      (Dio(
+        BaseOptions(
+          baseUrl: _dio.options.baseUrl,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+        ),
+      )..httpClientAdapter = _dio.httpClientAdapter);
+
+  /// Повтор исходного запроса: те же настройки и транспорт, что у основного
+  /// `Dio`, и то же разворачивание `{data}` — вызывающая сторона получает
+  /// ответ в привычном виде. Ошибки повтора маппятся дальше по основной
+  /// цепочке (`handler.next`), поэтому `ApiErrorInterceptor` здесь не нужен.
+  late final Dio _retryDio =
+      _retryDioOverride ??
+      (Dio(_dio.options)
+        ..httpClientAdapter = _dio.httpClientAdapter
+        ..interceptors.add(ApiResponseInterceptor()));
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -86,15 +128,18 @@ class AuthInterceptor extends QueuedInterceptor {
       return handler.next(err);
     }
 
-    final String newAccessToken;
+    final (String, String) tokens;
     try {
-      final tokens = await _refreshTokens(refreshToken);
-      await _tokenStorage.saveTokens(
-        accessToken: tokens.$1,
-        refreshToken: tokens.$2,
-      );
-      newAccessToken = tokens.$1;
-    } catch (_) {
+      tokens = await _refreshTokens(refreshToken);
+    } on DioException catch (refreshError) {
+      if (!_isRefreshRejected(refreshError)) {
+        // Временный сбой refresh: токены на месте, исходный запрос
+        // завершается сетевой/серверной ошибкой refresh, а не 401 — иначе
+        // UI принял бы её за потерю авторизации.
+        return handler.next(
+          refreshError.copyWith(requestOptions: err.requestOptions),
+        );
+      }
       // Refresh отклонён. Прежде чем разлогинивать (а `clearTokens` на web
       // разлогинит все вкладки), сверяемся: возможно, другая вкладка
       // ротировала пару между нашим чтением и запросом.
@@ -106,9 +151,42 @@ class AuthInterceptor extends QueuedInterceptor {
       }
       await _handleAuthFailure();
       return handler.next(err);
+    } catch (invalidResponse) {
+      // 200 без пары токенов — сбой сервера, а не отказ: без выхода.
+      return handler.next(
+        DioException(
+          requestOptions: err.requestOptions,
+          error: invalidResponse,
+          message: 'Invalid refresh response',
+        ),
+      );
     }
 
-    return _retry(err, handler, newAccessToken);
+    try {
+      await _tokenStorage.saveTokens(
+        accessToken: tokens.$1,
+        refreshToken: tokens.$2,
+      );
+    } catch (_) {
+      // Кэш уже держит новую пару (saveTokens пишет его первым), не
+      // записалось только хранилище. Старый refresh сервер уже отозвал —
+      // продолжаем сессию с новой парой, а не роняем `onError`: исключение
+      // из него оставило бы очередь QueuedInterceptor без завершения.
+    }
+    return _retry(err, handler, tokens.$1);
+  }
+
+  /// Окончательный отказ сервера в refresh: refresh-токен невалиден, истёк
+  /// или отозван (`401 INVALID_TOKEN`, `../docs/ERROR_FORMAT.md`). Всё
+  /// остальное — временный сбой.
+  static bool _isRefreshRejected(DioException error) {
+    final response = error.response;
+    if (response == null) return false;
+    if (response.statusCode == 401) return true;
+    final body = response.data;
+    return body is Map<String, dynamic> &&
+        body['error'] is Map<String, dynamic> &&
+        (body['error'] as Map<String, dynamic>)['code'] == 'INVALID_TOKEN';
   }
 
   /// Повторяет исходный запрос с [accessToken]. Сбой повтора — ошибка самого
@@ -122,7 +200,7 @@ class AuthInterceptor extends QueuedInterceptor {
     options.headers['Authorization'] = 'Bearer $accessToken';
     options.extra['_retried'] = true;
     try {
-      final response = await _dio.fetch<dynamic>(options);
+      final response = await _retryDio.fetch<dynamic>(options);
       handler.resolve(response);
     } on DioException catch (retryError) {
       handler.next(retryError);
@@ -141,19 +219,7 @@ class AuthInterceptor extends QueuedInterceptor {
 
   /// Обновление токенов через отдельный Dio (без интерцепторов)
   Future<(String, String)> _refreshTokens(String refreshToken) async {
-    final refreshDio =
-        _refreshDioOverride ??
-        Dio(
-          BaseOptions(
-            baseUrl: _dio.options.baseUrl,
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-          ),
-        );
-
-    final response = await refreshDio.post<Map<String, dynamic>>(
+    final response = await _refreshDio.post<Map<String, dynamic>>(
       '/auth/refresh',
       data: {'refresh_token': refreshToken},
     );
@@ -170,7 +236,12 @@ class AuthInterceptor extends QueuedInterceptor {
   }
 
   Future<void> _handleAuthFailure() async {
-    await _tokenStorage.clearTokens();
+    try {
+      await _tokenStorage.clearTokens();
+    } catch (_) {
+      // Кэш clearTokens обнуляет первым; сбой удаления из хранилища не
+      // должен ни ронять `onError`, ни оставлять пользователя «вошедшим».
+    }
     _authNotifier.setState(const AuthState.unauthenticated());
   }
 }

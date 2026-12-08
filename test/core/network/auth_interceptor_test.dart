@@ -94,6 +94,9 @@ void main() {
   late _MockTokenStorage storage;
   late _MockAuthNotifier notifier;
   late _MockDio dio;
+  // Повтор идёт через отдельный Dio без AuthInterceptor (дедлок
+  // QueuedInterceptor, см. auth_interceptor_real_dio_test.dart).
+  late _MockDio retryDio;
   late AuthInterceptor interceptor;
 
   setUpAll(() {
@@ -110,6 +113,7 @@ void main() {
     when(() => storage.reload()).thenAnswer((_) async {});
     notifier = _MockAuthNotifier();
     dio = _MockDio();
+    retryDio = _MockDio();
     when(
       () => dio.options,
     ).thenReturn(BaseOptions(baseUrl: 'https://x/api/v1'));
@@ -117,6 +121,7 @@ void main() {
       tokenStorage: storage,
       authNotifier: notifier,
       dio: dio,
+      retryDio: retryDio,
     );
   });
 
@@ -203,6 +208,7 @@ void main() {
         tokenStorage: storage,
         authNotifier: notifier,
         dio: dio,
+        retryDio: retryDio,
         refreshDio: refreshDio,
       );
 
@@ -226,7 +232,7 @@ void main() {
           },
         ),
       );
-      when(() => dio.fetch<dynamic>(any())).thenAnswer(
+      when(() => retryDio.fetch<dynamic>(any())).thenAnswer(
         (inv) async => Response<dynamic>(
           requestOptions: inv.positionalArguments.first as RequestOptions,
           statusCode: 200,
@@ -244,7 +250,7 @@ void main() {
       ).called(1);
       // Оригинальный запрос повторён с новым Bearer и флагом _retried.
       final retried =
-          verify(() => dio.fetch<dynamic>(captureAny())).captured.single
+          verify(() => retryDio.fetch<dynamic>(captureAny())).captured.single
               as RequestOptions;
       expect(retried.headers['Authorization'], 'Bearer newA');
       expect(retried.extra['_retried'], isTrue);
@@ -275,11 +281,12 @@ void main() {
       tokenStorage: tab,
       authNotifier: notifier,
       dio: dio,
+      retryDio: retryDio,
       refreshDio: refreshDio,
     );
 
     void stubRetrySucceeds() {
-      when(() => dio.fetch<dynamic>(any())).thenAnswer(
+      when(() => retryDio.fetch<dynamic>(any())).thenAnswer(
         (inv) async => Response<dynamic>(
           requestOptions: inv.positionalArguments.first as RequestOptions,
           statusCode: 200,
@@ -318,7 +325,7 @@ void main() {
         ),
       );
       final retried =
-          verify(() => dio.fetch<dynamic>(captureAny())).captured.single
+          verify(() => retryDio.fetch<dynamic>(captureAny())).captured.single
               as RequestOptions;
       expect(retried.headers['Authorization'], 'Bearer A2');
       verify(() => handler.resolve(any())).called(1);
@@ -350,7 +357,7 @@ void main() {
         () => notifier.setState(const AuthState.unauthenticated()),
       ).called(1);
       verify(() => handler.next(err)).called(1);
-      verifyNever(() => dio.fetch<dynamic>(any()));
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
       expect(localStorage, isEmpty);
     });
 
@@ -376,7 +383,7 @@ void main() {
       );
 
       final retried =
-          verify(() => dio.fetch<dynamic>(captureAny())).captured.single
+          verify(() => retryDio.fetch<dynamic>(captureAny())).captured.single
               as RequestOptions;
       expect(retried.headers['Authorization'], 'Bearer A2');
       verify(() => handler.resolve(any())).called(1);
@@ -411,7 +418,7 @@ void main() {
         ),
       ).called(1);
       final retried = verify(
-        () => dio.fetch<dynamic>(captureAny()),
+        () => retryDio.fetch<dynamic>(captureAny()),
       ).captured.cast<RequestOptions>();
       expect(retried.map((o) => o.headers['Authorization']), [
         'Bearer A2',
@@ -427,7 +434,7 @@ void main() {
         final tabB = await openTab();
         await tabA.saveTokens(accessToken: 'A2', refreshToken: 'R2');
         final retryError = _dioError('/shifts', statusCode: 500);
-        when(() => dio.fetch<dynamic>(any())).thenThrow(retryError);
+        when(() => retryDio.fetch<dynamic>(any())).thenThrow(retryError);
 
         final handler = _MockErrorHandler();
         await interceptorFor(tabB).onError(
