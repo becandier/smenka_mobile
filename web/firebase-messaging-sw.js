@@ -15,8 +15,14 @@
  *   приложении сразу обновляет счётчик), onBackgroundMessage не вызывает;
  * - иначе вызывает onBackgroundMessage, где уведомление показываем мы.
  * WebKit (iPhone, iPad, Safari на macOS) требует показывать уведомление на
- * каждый push, иначе может отозвать подписку, поэтому там показываем и при
- * видимом окне — это делает свой обработчик push ниже.
+ * каждый push, иначе может отозвать подписку. Там показ — только из своего
+ * обработчика push ниже, на каждый push и без проверки видимости, а
+ * onBackgroundMessage ничего не показывает. Решение принимается в одном месте
+ * по UA, поэтому уведомление ровно одно: две независимые проверки видимости
+ * (наша и SDK) могли разойтись и дать ноль или два.
+ *
+ * Логику проверяет Node-стенд test/web/firebase_messaging_sw.test.mjs
+ * (запуск — make test-sw).
  */
 'use strict';
 
@@ -48,9 +54,13 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(openNotification(data.notificationId));
 });
 
+// WebKit: показ на каждый push — здесь и только здесь (см. шапку файла).
+const SHOW_EVERY_PUSH = mustShowEveryPush(self.navigator.userAgent);
+
 self.addEventListener('push', (event) => {
-  if (!mustShowEveryPush(self.navigator.userAgent)) return;
-  event.waitUntil(showWhileVisible(event));
+  if (!SHOW_EVERY_PUSH) return;
+  // Payload не прочитался — всё равно показываем: WebKit требует показ.
+  event.waitUntil(showPush(readPushData(event) || {}));
 });
 
 importScripts(
@@ -71,7 +81,11 @@ firebase.initializeApp({
   storageBucket: 'smenka-6995a.firebasestorage.app',
 });
 
-firebase.messaging().onBackgroundMessage((payload) => showPush(payload.data));
+firebase.messaging().onBackgroundMessage((payload) => {
+  // На WebKit уведомление уже показал обработчик push выше.
+  if (SHOW_EVERY_PUSH) return undefined;
+  return showPush(payload.data);
+});
 
 /**
  * WebKit не разрешает push без показа уведомления. iPadOS по умолчанию
@@ -85,30 +99,6 @@ function mustShowEveryPush(userAgent) {
     /Safari\//.test(userAgent) &&
     !/(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS)\//.test(userAgent)
   );
-}
-
-/** Окно приложения сейчас видно — тот же критерий, что у Firebase SDK. */
-async function hasVisibleWindow() {
-  const windows = await self.clients.matchAll({
-    type: 'window',
-    includeUncontrolled: true,
-  });
-  return windows.some(
-    (client) =>
-      client.visibilityState === 'visible' &&
-      !client.url.startsWith('chrome-extension://'),
-  );
-}
-
-/**
- * Показ при видимом окне (только WebKit). В фоне уведомление покажет
- * onBackgroundMessage, поэтому здесь ничего не делаем.
- */
-async function showWhileVisible(event) {
-  const data = readPushData(event);
-  if (!data) return;
-  if (!(await hasVisibleWindow())) return;
-  await showPush(data);
 }
 
 /** data из сообщения FCM ({data, from, fcmMessageId, ...}) или null. */
