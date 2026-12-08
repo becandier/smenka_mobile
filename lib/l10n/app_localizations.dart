@@ -3220,6 +3220,12 @@ abstract class AppLocalizations {
   /// **'Вы состоите в организации — смена начнётся в ней. Проверьте выбор и нажмите «Начать» ещё раз'**
   String get errorPersonalShiftNotConfirmed;
 
+  /// No description provided for @errorPersonalShiftNoOrganizations.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось загрузить ваши организации. Потяните экран вниз, чтобы обновить, или начните персональную смену'**
+  String get errorPersonalShiftNoOrganizations;
+
   /// No description provided for @errorOvertimeAlreadyRequested.
   ///
   /// In ru, this message translates to:

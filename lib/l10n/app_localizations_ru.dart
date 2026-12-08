@@ -1749,6 +1749,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Вы состоите в организации — смена начнётся в ней. Проверьте выбор и нажмите «Начать» ещё раз';
 
   @override
+  String get errorPersonalShiftNoOrganizations =>
+      'Не удалось загрузить ваши организации. Потяните экран вниз, чтобы обновить, или начните персональную смену';
+
+  @override
   String get errorOvertimeAlreadyRequested =>
       'Заявка по этой смене уже отправлена';
 

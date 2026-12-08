@@ -116,6 +116,15 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
     /// `checklistGraceDeadlineAt` поле — чтобы блок пересчитывал остаток
     /// каждую секунду без лишних действий над остальным стейтом.
     DateTime? checklistGraceNow,
+
+    /// Сервер отклонил старт без организации (409
+    /// `PERSONAL_SHIFT_NOT_CONFIRMED` — он считает пользователя участником),
+    /// а после перечитки клиент так и не увидел доступных организаций
+    /// (shift_personal_guard). Без выхода «Начать» снова получала бы 409:
+    /// экран показывает ссылку «Начать персональную смену» с модалкой
+    /// подтверждения, она шлёт `personal_confirmed: true`. Сбрасывается,
+    /// как только организации загрузились.
+    @Default(false) bool personalConfirmationRequired,
   }) = _ShiftTrackerState;
   const ShiftTrackerState._();
 
@@ -144,6 +153,13 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
   }
 
   bool get hasOrganizations => availableOrganizations.isNotEmpty;
+
+  /// Показывать ли ссылку «Начать персональную смену» с модалкой
+  /// подтверждения: есть организационная альтернатива (`shift_org_default`)
+  /// либо сервер требует подтверждения, а организаций клиент не видит
+  /// ([personalConfirmationRequired]).
+  bool get showPersonalShiftLink =>
+      hasOrganizations || personalConfirmationRequired;
 
   Organization? get selectedOrganization {
     if (selectedOrganizationId == null) return null;

@@ -134,12 +134,21 @@ class _ShiftTrackerViewState extends State<_ShiftTrackerView>
             // исчез и пользователь потерял бы возможность ретрая.
             if (state.actionStatus == FeatureStatus.error &&
                 !state.isActionNetworkError) {
+              // 409 PERSONAL_SHIFT_NOT_CONFIRMED без доступных организаций
+              // после перечитки — «смена начнётся в ней» было бы неправдой
+              // (shift_personal_guard): предлагаем обновить экран или
+              // начать персональную смену по ссылке.
+              final personalDeadEnd =
+                  state.actionErrorCode == 'PERSONAL_SHIFT_NOT_CONFIRMED' &&
+                  state.personalConfirmationRequired;
               context.modals.showError(
-                localizedErrorMessage(
-                  context,
-                  code: state.actionErrorCode,
-                  fallback: state.actionError,
-                ),
+                personalDeadEnd
+                    ? context.l10n.errorPersonalShiftNoOrganizations
+                    : localizedErrorMessage(
+                        context,
+                        code: state.actionErrorCode,
+                        fallback: state.actionError,
+                      ),
               );
             }
           },

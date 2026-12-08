@@ -81,8 +81,11 @@ class _IdleShiftContent extends StatelessWidget {
             // (shift_org_default, блок A): второстепенная ссылка, видна
             // только когда есть организационная альтернатива. При нуле
             // доступных организаций «Начать» выше и так стартует
-            // персональную смену — ссылка и подтверждение не нужны.
-            if (orgs.isNotEmpty) ...[
+            // персональную смену — ссылка и подтверждение не нужны. Кроме
+            // тупика после 409 PERSONAL_SHIFT_NOT_CONFIRMED: сервер требует
+            // подтверждения, а организаций клиент не видит
+            // (shift_personal_guard, см. showPersonalShiftLink).
+            if (state.showPersonalShiftLink) ...[
               const SizedBox(height: 12),
               _PersonalShiftLink(onTap: () => _onStartPersonalTapped(context)),
             ],
@@ -153,6 +156,10 @@ class _IdleShiftContent extends StatelessWidget {
         await _handleGeoFailure(context);
       case StartShiftResult.error:
         break; // Обрабатывается BlocListener
+      // Старт закрыт состоянием экрана (нет выбора организации/точки/
+      // графика) — запрос не уходил, причину и так видно на экране.
+      case StartShiftResult.notStartable:
+        break;
       case StartShiftResult.scheduleSelectionRequired:
         // Гео-check организация, точка резолвлена, графиков >1 — та же
         // модалка, что и на idle-экране для организаций без гео-проверки
