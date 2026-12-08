@@ -116,6 +116,15 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
     /// `checklistGraceDeadlineAt` поле — чтобы блок пересчитывал остаток
     /// каждую секунду без лишних действий над остальным стейтом.
     DateTime? checklistGraceNow,
+
+    /// Сервер отклонил старт без организации (409
+    /// `PERSONAL_SHIFT_NOT_CONFIRMED` — он считает пользователя участником),
+    /// а после перечитки клиент так и не увидел доступных организаций
+    /// (shift_personal_guard). Без выхода «Начать» снова получала бы 409:
+    /// экран показывает ссылку «Начать персональную смену» с модалкой
+    /// подтверждения, она шлёт `personal_confirmed: true`. Сбрасывается,
+    /// как только организации загрузились.
+    @Default(false) bool personalConfirmationRequired,
   }) = _ShiftTrackerState;
   const ShiftTrackerState._();
 
@@ -145,6 +154,13 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
 
   bool get hasOrganizations => availableOrganizations.isNotEmpty;
 
+  /// Показывать ли ссылку «Начать персональную смену» с модалкой
+  /// подтверждения: есть организационная альтернатива (`shift_org_default`)
+  /// либо сервер требует подтверждения, а организаций клиент не видит
+  /// ([personalConfirmationRequired]).
+  bool get showPersonalShiftLink =>
+      hasOrganizations || personalConfirmationRequired;
+
   Organization? get selectedOrganization {
     if (selectedOrganizationId == null) return null;
     return availableOrganizations
@@ -154,9 +170,10 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
 
   /// Организация активной смены. НЕ то же самое, что [selectedOrganization]:
   /// при холодном старте с уже активной орг-сменой предвыбор контекста
-  /// (`_maybePreselectContext`) сознательно не трогает `selectedOrganizationId`
-  /// (это поле селектора idle-экрана) — поэтому таймзону для планового
-  /// времени активной смены резолвим напрямую по `activeShift.organizationId`.
+  /// (`ShiftTrackerCubit._ensureContextSelection`) сознательно не трогает
+  /// `selectedOrganizationId` (это поле селектора idle-экрана) — поэтому
+  /// таймзону для планового времени активной смены резолвим напрямую по
+  /// `activeShift.organizationId`.
   Organization? get activeShiftOrganization {
     final orgId = activeShift.data?.organizationId;
     if (orgId == null) return null;
@@ -246,13 +263,33 @@ abstract class ShiftTrackerState with _$ShiftTrackerState {
     earlyStartMinutes: earlyStartMinutes,
   );
 
+  /// Организации загружены и доступны, а выбранной среди них нет:
+  /// предвыбор ещё не применён (кратковременно, до конца `_init`) либо
+  /// выбранная организация только что пропала. Idle-экран вместо названия
+  /// показывает заглушку, а «Начать» заблокирована: обычный старт никогда не
+  /// уходит без `organization_id`, пока клиент знает о членстве
+  /// (shift_personal_guard, A1/A5).
+  bool get awaitsOrganizationSelection =>
+      hasOrganizations && selectedOrganization == null;
+
   /// Можно ли начать смену: точка (если обязательна) и график (если
   /// обязателен по количеству доступных вариантов) должны быть выбраны;
-  /// пока список графиков грузится — старт недоступен. Для персональной
-  /// смены графики не проверяются вовсе (shift_quick_start не меняется).
+  /// пока список графиков грузится — старт недоступен. При доступных
+  /// организациях без выбранной старт закрыт ([awaitsOrganizationSelection]).
+  ///
+  /// Графики проверяются только там, где они выбираются на idle-экране
+  /// заранее ([showSchedulePreview] — организация без гео-проверки). Для
+  /// персональной смены их нет (shift_quick_start). У гео-организации набор
+  /// графиков заново резолвится внутри `ShiftTrackerCubit.startShift` по
+  /// свежей точке при каждом нажатии, при >1 — модалка выбора, а окно
+  /// проверяет сервер. Устаревший набор от прошлой попытки (например, выбор
+  /// графика закрыли свайпом) не должен запирать «Начать»: селектора
+  /// графика у таких организаций на экране нет, выйти из тупика было бы
+  /// нечем (shift_personal_guard, ревью).
   bool get canStartShift =>
+      !awaitsOrganizationSelection &&
       (!requiresWorkLocation || selectedWorkLocation != null) &&
-      (!isOrgShift ||
+      (!showSchedulePreview ||
           (!schedulesLoading &&
               !scheduleBlockedNoOptions &&
               !scheduleBlockedWindowClosed &&

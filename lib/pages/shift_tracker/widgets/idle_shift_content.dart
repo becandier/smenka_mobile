@@ -14,7 +14,6 @@ class _IdleShiftContent extends StatelessWidget {
     // персональная смена в этот список не входит, это отдельная
     // второстепенная ссылка ниже кнопки «Начать» (см. _PersonalShiftLink).
     final orgs = state.availableOrganizations;
-    final selectedOrgId = state.selectedOrganizationId;
 
     return Center(
       child: SingleChildScrollView(
@@ -46,18 +45,13 @@ class _IdleShiftContent extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 32),
-            // Одна доступная организация — неинтерактивная плашка вместо
-            // селектора (выбирать не из чего). Две и более — селектор.
-            // Значение селектора всегда одна из [orgs] — предвыбор
-            // (ShiftTrackerCubit._maybePreselectContext) гарантирует
-            // selectedOrgId непустым, как только организации загружены.
-            if (orgs.length == 1) ...[
-              _SingleOrgBadge(organizationName: orgs.first.name),
-              const SizedBox(height: 24),
-            ] else if (orgs.length > 1 && selectedOrgId != null) ...[
-              _OrgSelector(
+            // Плашка (одна доступная организация) или селектор (две и
+            // более) — только по фактическому выбору кубита
+            // (shift_personal_guard, A5), см. ShiftOrgContext.
+            if (orgs.isNotEmpty) ...[
+              ShiftOrgContext(
                 organizations: orgs,
-                selectedOrganizationId: selectedOrgId,
+                selectedOrganization: state.selectedOrganization,
                 onChanged: context.read<ShiftTrackerCubit>().selectOrganization,
               ),
               const SizedBox(height: 24),
@@ -87,10 +81,18 @@ class _IdleShiftContent extends StatelessWidget {
             // (shift_org_default, блок A): второстепенная ссылка, видна
             // только когда есть организационная альтернатива. При нуле
             // доступных организаций «Начать» выше и так стартует
-            // персональную смену — ссылка и подтверждение не нужны.
-            if (orgs.isNotEmpty) ...[
+            // персональную смену — ссылка и подтверждение не нужны. Кроме
+            // тупика после 409 PERSONAL_SHIFT_NOT_CONFIRMED: сервер требует
+            // подтверждения, а организаций клиент не видит
+            // (shift_personal_guard, см. showPersonalShiftLink).
+            if (state.showPersonalShiftLink) ...[
               const SizedBox(height: 12),
-              _PersonalShiftLink(onTap: () => _onStartPersonalTapped(context)),
+              _PersonalShiftLink(
+                // Пока идёт старт, второй (персональный) не начинаем.
+                onTap: state.isActionLoading
+                    ? null
+                    : () => _onStartPersonalTapped(context),
+              ),
             ],
           ],
         ),
@@ -104,10 +106,21 @@ class _IdleShiftContent extends StatelessWidget {
   Future<void> _onStartPersonalTapped(BuildContext context) async {
     final cubit = context.read<ShiftTrackerCubit>();
     final orgs = cubit.state.availableOrganizations;
-    final singleOrgName = orgs.length == 1 ? orgs.first.name : null;
+    // «Начать в «X»» модалки стартует обычным флоу по текущему выбору —
+    // название берём из него, а не из списка (shift_personal_guard, A5).
+    // Без выбора модалка предлагает «Выбрать организацию» и ничего не
+    // стартует.
+    final singleOrgName = orgs.length == 1
+        ? cubit.state.selectedOrganization?.name
+        : null;
 
     final action = await context.router.push<PersonalShiftConfirmAction?>(
-      PersonalShiftConfirmRoute(singleOrganizationName: singleOrgName),
+      PersonalShiftConfirmRoute(
+        singleOrganizationName: singleOrgName,
+        // Тупик после 409 без доступных организаций — выбирать не из чего,
+        // в модалке остаются только «Всё равно персональную» и отмена.
+        offerOrganization: orgs.isNotEmpty,
+      ),
     );
     if (!context.mounted || action == null) return;
 
@@ -153,6 +166,10 @@ class _IdleShiftContent extends StatelessWidget {
         await _handleGeoFailure(context);
       case StartShiftResult.error:
         break; // Обрабатывается BlocListener
+      // Старт закрыт состоянием экрана (нет выбора организации/точки/
+      // графика) — запрос не уходил, причину и так видно на экране.
+      case StartShiftResult.notStartable:
+        break;
       case StartShiftResult.scheduleSelectionRequired:
         // Гео-check организация, точка резолвлена, графиков >1 — та же
         // модалка, что и на idle-экране для организаций без гео-проверки
@@ -162,8 +179,10 @@ class _IdleShiftContent extends StatelessWidget {
           cubit.state,
         );
         if (!context.mounted) return;
-        // Закрыто свайпом/тапом по фону без выбора — старт не продолжаем,
-        // кнопка «Начать» уже разблокирована (см. ShiftTrackerCubit).
+        // Закрыто свайпом/тапом по фону без выбора — старт не продолжаем.
+        // «Начать» снова доступна: у гео-организации canStartShift не
+        // смотрит на графики, следующий тап заново резолвит точку и набор
+        // и при >1 снова откроет этот выбор.
         if (pickerResult == null) return;
         final continueResult = await cubit.continueStartAfterScheduleSelection(
           pickerResult.schedule,
@@ -319,46 +338,6 @@ class _LocatingIndicator extends StatelessWidget {
   }
 }
 
-/// Неинтерактивная плашка «Смена в: <Название>» — заменяет селектор, когда
-/// доступна ровно одна организация: выбирать не из чего, а раньше в этом
-/// случае селектор либо не показывался вовсе, либо равноправно предлагал
-/// персональную (тот самый баг, который чинит shift_org_default).
-class _SingleOrgBadge extends StatelessWidget {
-  const _SingleOrgBadge({required this.organizationName});
-
-  final String organizationName;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            Icon(Icons.apartment_outlined, size: 18, color: colors.primary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                context.l10n.shiftOrgBadge(organizationName),
-                style: textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Второстепенная ссылка «Начать персональную смену» под основной кнопкой
 /// «Начать» (shift_org_default, блок A) — блёклым стилем, чтобы не выглядеть
 /// равноправной альтернативой организационному старту. Тап ведёт в модалку
@@ -366,7 +345,8 @@ class _SingleOrgBadge extends StatelessWidget {
 class _PersonalShiftLink extends StatelessWidget {
   const _PersonalShiftLink({required this.onTap});
 
-  final VoidCallback onTap;
+  /// `null` — ссылка неактивна (идёт старт).
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

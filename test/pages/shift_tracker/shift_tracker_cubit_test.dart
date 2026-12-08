@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:smenka_mobile/core/bloc/section_data.dart';
 import 'package:smenka_mobile/core/constants/feature_statuses.dart';
 import 'package:smenka_mobile/core/models/default_paginator.dart';
 import 'package:smenka_mobile/core/network/api_exceptions.dart';
@@ -19,6 +21,7 @@ import 'package:smenka_mobile/data/domain/shift/repositories/shift_repository.da
 import 'package:smenka_mobile/data/domain/work_schedule/models/_models.dart';
 import 'package:smenka_mobile/data/domain/work_schedule/repositories/work_schedule_repository.dart';
 import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_cubit.dart';
+import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_state.dart';
 
 class _MockShiftRepository extends Mock implements ShiftRepository {}
 
@@ -244,7 +247,7 @@ void main() {
   }
 
   // Единственная организация — предвыбирается автоматически при cold-старте
-  // (shift_quick_start, см. ShiftTrackerCubit._maybePreselectContext).
+  // (shift_quick_start, см. ShiftTrackerCubit._ensureContextSelection).
   // Общий хелпер для групп «выбор графика» (без/с гео-проверкой) — они
   // отличаются только флагом geoCheckEnabled в передаваемой организации.
   ShiftTrackerCubit buildWithOrgSelected(
@@ -582,6 +585,9 @@ void main() {
         cubit
           ..selectOrganization('org1')
           ..selectWorkLocation(point);
+        // Смена точки перезапрашивает графики; пока они грузятся, старт
+        // закрыт (canStartShift) — и кнопкой, и в самом startShift().
+        await pumpEventQueue();
 
         await cubit.startShift();
 
@@ -1270,6 +1276,52 @@ void main() {
           organizationId: any(named: 'organizationId'),
           latitude: any(named: 'latitude'),
           longitude: any(named: 'longitude'),
+        ),
+      );
+      await cubit.close();
+    });
+
+    test('выбор графика закрыт свайпом → «Начать» доступна, повторный '
+        'startShift снова резолвит набор и просит выбор, а не notStartable '
+        '(shift_personal_guard, ревью)', () async {
+      final schedules = [_schedule('s1'), _schedule('s2', name: 'Ночная')];
+      when(
+        () => scheduleRepo.getMySchedules('org1', workLocationId: 'wl1'),
+      ).thenAnswer(
+        (_) async => Task<MySchedules>.success(
+          MySchedules(items: schedules, total: 2, requireSchedule: false),
+        ),
+      );
+
+      final cubit = buildWithOrgSelected(orgGeoOn);
+      await pumpEventQueue();
+
+      expect(
+        await cubit.startShift(),
+        StartShiftResult.scheduleSelectionRequired,
+      );
+      // Модалку выбора закрыли без выбора — continueStart* не вызывался.
+      // Селектора графика у гео-организации на экране нет.
+      expect(cubit.state.scheduleSelectionRequired, isTrue);
+      expect(cubit.state.selectedWorkScheduleId, isNull);
+      expect(cubit.state.showSchedulePreview, isFalse);
+      expect(cubit.state.canStartShift, isTrue);
+
+      expect(
+        await cubit.startShift(),
+        StartShiftResult.scheduleSelectionRequired,
+      );
+      verify(() => geo.getCurrentPosition()).called(2);
+      verify(
+        () => scheduleRepo.getMySchedules('org1', workLocationId: 'wl1'),
+      ).called(2);
+      verifyNever(
+        () => shiftRepo.startShift(
+          organizationId: any(named: 'organizationId'),
+          latitude: any(named: 'latitude'),
+          longitude: any(named: 'longitude'),
+          workLocationId: any(named: 'workLocationId'),
+          workScheduleId: any(named: 'workScheduleId'),
         ),
       );
       await cubit.close();
@@ -2202,10 +2254,12 @@ void main() {
 
     test('успех: org-контекст на экране не трогается, storage чистится, гео '
         'не запрашивается', () async {
-      // Персональный старт вызывает startShift() совсем без аргументов
-      // (см. ShiftTrackerCubit.startPersonalShift) — стаб без named-стрелок.
+      // Персональный старт вызывает startShift() только с явным
+      // подтверждением (shift_personal_guard, B1) — контекст org/точки/
+      // графика не передаётся вовсе (см. ShiftTrackerCubit.
+      // startPersonalShift).
       when(
-        () => shiftRepo.startShift(),
+        () => shiftRepo.startShift(personalConfirmed: true),
       ).thenAnswer((_) async => Task<Shift>.success(_activeShift()));
 
       final cubit = buildWithOrgSelected(org);
@@ -2226,7 +2280,9 @@ void main() {
     test('сеть падает → ошибка действия, ретрай повторяет именно '
         'персональный старт', () async {
       var calls = 0;
-      when(() => shiftRepo.startShift()).thenAnswer((_) async {
+      when(() => shiftRepo.startShift(personalConfirmed: true)).thenAnswer((
+        _,
+      ) async {
         calls++;
         return calls == 1
             ? const Task<Shift>.failure(_networkError)
@@ -2246,6 +2302,640 @@ void main() {
       expect(cubit.state.actionStatus, FeatureStatus.success);
       expect(cubit.state.hasActiveShift, isTrue);
       await cubit.close();
+    });
+  });
+
+  group('предвыбор организации — инвариант (shift_personal_guard)', () {
+    Organization memberOrg(String id, {String name = 'Org'}) => Organization(
+      id: id,
+      name: name,
+      ownerId: 'owner1',
+      inviteCode: 'INV$id',
+      isDeleted: false,
+      createdAt: DateTime.utc(2026),
+      myRole: OrgMembershipRole.employee,
+    );
+
+    Shift shiftIn(String? organizationId) => Shift(
+      id: 's1',
+      userId: 'u1',
+      startedAt: _fixedNow,
+      status: ShiftStatus.active,
+      pauses: const [],
+      workedSeconds: 0,
+      organizationId: organizationId,
+    );
+
+    // Организации приходят в подписку кубита через этот контроллер; тест
+    // сам решает, когда и какой список эмитить.
+    late StreamController<List<Organization>> orgsStream;
+
+    setUp(() {
+      orgsStream = StreamController<List<Organization>>.broadcast();
+      when(
+        () => orgRepo.watchMyOrganizations(),
+      ).thenAnswer((_) => orgsStream.stream);
+      when(() => contextStorage.save(any())).thenAnswer((_) async {});
+      when(() => contextStorage.clear()).thenAnswer((_) async {});
+      when(() => shiftRepo.finishShift('s1')).thenAnswer(
+        (_) async => Task<Shift>.success(
+          shiftIn(null).copyWith(status: ShiftStatus.finished),
+        ),
+      );
+    });
+
+    tearDown(() => orgsStream.close());
+
+    // `fetchMyOrganizations` при каждом вызове эмитит [orgs] в стрим — как
+    // настоящий репозиторий.
+    void stubOrganizations(List<Organization> orgs) {
+      when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) async {
+        orgsStream.add(orgs);
+      });
+    }
+
+    void stubActiveShift(Shift shift) {
+      when(
+        () => shiftRepo.getShifts(status: ShiftStatus.active, limit: 1),
+      ).thenAnswer((_) async => _shiftsPage([shift]));
+    }
+
+    void stubNoActiveShift() {
+      when(
+        () => shiftRepo.getShifts(status: ShiftStatus.active, limit: 1),
+      ).thenAnswer((_) async => _shiftsPage(const []));
+      when(
+        () => shiftRepo.getShifts(status: ShiftStatus.paused, limit: 1),
+      ).thenAnswer((_) async => _shiftsPage(const []));
+    }
+
+    void verifyStartedIn(String? organizationId) {
+      verify(
+        () => shiftRepo.startShift(
+          organizationId: organizationId,
+          latitude: any(named: 'latitude'),
+          longitude: any(named: 'longitude'),
+          workLocationId: any(named: 'workLocationId'),
+          workScheduleId: any(named: 'workScheduleId'),
+          // Обычный старт подтверждение персональной смены не шлёт (B1).
+          // ignore: avoid_redundant_argument_values
+          personalConfirmed: false,
+        ),
+      ).called(1);
+    }
+
+    test('прод-сценарий: экран открыт при персональной смене, организация '
+        'одна → после завершения выбрана она, «Начать» уходит с '
+        'organization_id', () async {
+      stubOrganizations([memberOrg('org1', name: 'АТЛЕТИКА')]);
+      stubActiveShift(shiftIn(null));
+      stubStartShift(Task<Shift>.success(shiftIn('org1')));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      // Пока смена идёт, выбор не трогаем (shift_org_default).
+      expect(cubit.state.hasActiveShift, isTrue);
+      expect(cubit.state.selectedOrganizationId, isNull);
+
+      await cubit.finishShift();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      // A5: плашка idle-экрана берёт название из фактического выбора.
+      expect(cubit.state.selectedOrganization?.name, 'АТЛЕТИКА');
+      expect(cubit.state.canStartShift, isTrue);
+
+      await cubit.startShift();
+      verifyStartedIn('org1');
+      await cubit.close();
+    });
+
+    test('экран открыт при организационной смене → после завершения выбрана '
+        'её организация, а не первая по правилу A (A4)', () async {
+      stubOrganizations([
+        memberOrg('org1', name: 'Org 1'),
+        memberOrg('org2', name: 'Org 2'),
+      ]);
+      stubActiveShift(shiftIn('org2'));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.selectedOrganizationId, isNull);
+
+      await cubit.finishShift();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org2');
+      await cubit.close();
+    });
+
+    test('организации пришли из стрима уже после init при null-выборе → '
+        'предвыбор (раньше предвыбор к этому моменту уже «сгорал»)', () async {
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.organizations.isSuccess, isFalse);
+      expect(cubit.state.selectedOrganizationId, isNull);
+
+      orgsStream.add([memberOrg('org1')]);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      await cubit.close();
+    });
+
+    test('сбой загрузки организаций на init не отключает предвыбор: список '
+        'из следующей сверки применяется', () async {
+      var calls = 0;
+      when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) async {
+        calls++;
+        if (calls == 1) {
+          throw DioException(
+            requestOptions: RequestOptions(path: '/organizations'),
+          );
+        }
+        orgsStream.add([memberOrg('org1')]);
+      });
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.selectedOrganizationId, isNull);
+
+      await cubit.refresh();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      await cubit.close();
+    });
+
+    test(
+      'серверное авто-завершение, обнаруженное сверкой → предвыбор',
+      () async {
+        stubOrganizations([memberOrg('org1')]);
+        stubActiveShift(shiftIn(null));
+
+        final cubit = buildCubit();
+        await pumpEventQueue();
+        expect(cubit.state.selectedOrganizationId, isNull);
+
+        // Бэкенд авто-завершил персональную смену.
+        stubNoActiveShift();
+        cubit.onAppResumed();
+        await pumpEventQueue();
+
+        expect(cubit.state.shiftAutoFinished, isTrue);
+        expect(cubit.state.selectedOrganizationId, 'org1');
+        await cubit.close();
+      },
+    );
+
+    test('серверное авто-завершение орг-смены фоновым поллингом → выбор на её '
+        'организации', () {
+      fakeAsync((async) {
+        stubOrganizations([
+          memberOrg('org1', name: 'Org 1'),
+          memberOrg('org2', name: 'Org 2'),
+        ]);
+        stubActiveShift(shiftIn('org2'));
+
+        final cubit = buildCubit();
+        async.flushMicrotasks();
+        expect(cubit.state.selectedOrganizationId, isNull);
+
+        stubNoActiveShift();
+        // 60-секундный фоновый опрос (ShiftTrackerCubit._pollSeconds).
+        async.elapse(const Duration(seconds: 61));
+
+        expect(cubit.state.shiftAutoFinished, isTrue);
+        expect(cubit.state.selectedOrganizationId, 'org2');
+
+        cubit.close();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('ручной выбор второй организации сохраняется после завершения '
+        'смены', () async {
+      stubOrganizations([
+        memberOrg('org1', name: 'Org 1'),
+        memberOrg('org2', name: 'Org 2'),
+      ]);
+      stubStartShift(Task<Shift>.success(shiftIn('org2')));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.selectedOrganizationId, 'org1');
+
+      cubit.selectOrganization('org2');
+      await pumpEventQueue();
+      await cubit.startShift();
+      await cubit.finishShift();
+      // Сверка и новый список организаций выбор тоже не перетирают (A3).
+      cubit.onScreenVisible();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org2');
+      await cubit.close();
+    });
+
+    test('после персональной смены действующий выбор доступной организации '
+        'не перетирается (A3)', () async {
+      stubOrganizations([
+        memberOrg('org1', name: 'Org 1'),
+        memberOrg('org2', name: 'Org 2'),
+      ]);
+      when(
+        () => shiftRepo.startShift(personalConfirmed: true),
+      ).thenAnswer((_) async => Task<Shift>.success(shiftIn(null)));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      cubit.selectOrganization('org2');
+      await pumpEventQueue();
+
+      await cubit.startPersonalShift();
+      await cubit.finishShift();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org2');
+      await cubit.close();
+    });
+
+    test('выбранная организация пропала из доступных → первая доступная, '
+        'точка и график сброшены', () async {
+      final org1 = memberOrg('org1', name: 'Org 1');
+      final org2 = memberOrg('org2', name: 'Org 2');
+      stubOrganizations([org1, org2]);
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      cubit
+        ..selectOrganization('org2')
+        ..selectWorkLocation(const WorkLocation(id: 'wl2', name: 'Точка 2'));
+      await pumpEventQueue();
+
+      // Сотрудника исключили из org2 (или он стал в ней владельцем).
+      orgsStream.add([org1, org2.copyWith(myRole: OrgMembershipRole.owner)]);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      expect(cubit.state.selectedWorkLocation, isNull);
+      await cubit.close();
+    });
+
+    test('все организации пропали → персональный контекст, «Начать» без '
+        'organization_id', () async {
+      stubOrganizations([memberOrg('org1')]);
+      stubStartShift(Task<Shift>.success(shiftIn(null)));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.selectedOrganizationId, 'org1');
+
+      orgsStream.add(const []);
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, isNull);
+      expect(cubit.state.canStartShift, isTrue);
+      await cubit.startShift();
+      verifyStartedIn(null);
+      await cubit.close();
+    });
+
+    test('startPersonalShift шлёт personalConfirmed: true, обычный startShift '
+        '— нет (B1)', () async {
+      stubOrganizations([memberOrg('org1')]);
+      stubStartShift(Task<Shift>.success(shiftIn('org1')));
+      when(
+        () => shiftRepo.startShift(personalConfirmed: true),
+      ).thenAnswer((_) async => Task<Shift>.success(shiftIn(null)));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+
+      await cubit.startShift();
+      verifyStartedIn('org1');
+
+      await cubit.finishShift();
+      await cubit.startPersonalShift();
+      verify(() => shiftRepo.startShift(personalConfirmed: true)).called(1);
+      await cubit.close();
+    });
+
+    test('409 PERSONAL_SHIFT_NOT_CONFIRMED → организации перечитаны, '
+        'предвыбор применён, код в состоянии, автоповтора нет (B2)', () async {
+      // Организации на init не загрузились: клиент не знает о членстве и
+      // стартует без organization_id, сервер отвечает 409.
+      var calls = 0;
+      when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) async {
+        calls++;
+        if (calls == 1) {
+          throw DioException(
+            requestOptions: RequestOptions(path: '/organizations'),
+          );
+        }
+        orgsStream.add([memberOrg('org1', name: 'АТЛЕТИКА')]);
+      });
+      stubStartShift(
+        const Task<Shift>.failure(
+          ApiException.server(
+            message: 'Подтвердите персональную смену',
+            code: 'PERSONAL_SHIFT_NOT_CONFIRMED',
+          ),
+        ),
+      );
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.hasOrganizations, isFalse);
+
+      final result = await cubit.startShift();
+      await pumpEventQueue();
+
+      expect(result, StartShiftResult.error);
+      expect(cubit.state.actionStatus, FeatureStatus.error);
+      expect(cubit.state.actionErrorCode, 'PERSONAL_SHIFT_NOT_CONFIRMED');
+      expect(cubit.state.isActionNetworkError, isFalse);
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      expect(cubit.state.hasActiveShift, isFalse);
+      // Организации нашлись — тупикового исхода нет.
+      expect(cubit.state.personalConfirmationRequired, isFalse);
+      // 1 — init, 2 — восстановление после 409.
+      verify(() => orgRepo.fetchMyOrganizations()).called(2);
+      // Старт ушёл ровно один раз — без автоповтора.
+      verifyStartedIn(null);
+      await cubit.close();
+    });
+
+    test('пользователь без организаций: «Начать» стартует персональную смену '
+        'без флага (регрессия)', () async {
+      stubOrganizations(const []);
+      stubStartShift(Task<Shift>.success(shiftIn(null)));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.organizations.isSuccess, isTrue);
+      expect(cubit.state.hasOrganizations, isFalse);
+      expect(cubit.state.canStartShift, isTrue);
+
+      final result = await cubit.startShift();
+
+      expect(result, StartShiftResult.success);
+      verifyStartedIn(null);
+      await cubit.close();
+    });
+
+    test('первый GET /organizations завис → список из pull-to-refresh '
+        'применяется, «Начать» доступна', () async {
+      // У Dio нет таймаутов: первый запрос может не завершиться никогда.
+      final hung = Completer<void>();
+      var calls = 0;
+      when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) {
+        calls++;
+        if (calls == 1) return hung.future;
+        orgsStream.add([memberOrg('org1')]);
+        return Future<void>.value();
+      });
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.organizations.isSuccess, isFalse);
+
+      await cubit.refresh();
+      await pumpEventQueue();
+
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      expect(cubit.state.canStartShift, isTrue);
+      await cubit.close();
+    });
+
+    test('retryLastAction при awaitsOrganizationSelection старт не шлёт '
+        '(обход A1 через «Повторить»)', () async {
+      // Активная смена ещё не загрузилась — предвыбор ждёт, и выбор пуст.
+      final activeShiftLoad = Completer<Task<DefaultPaginator<Shift>>>();
+      when(
+        () => shiftRepo.getShifts(status: ShiftStatus.active, limit: 1),
+      ).thenAnswer((_) => activeShiftLoad.future);
+      stubStartShift(const Task<Shift>.failure(_networkError));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      // Организаций клиент не видит (A6) — персональный старт падает по сети.
+      await cubit.startShift();
+      expect(cubit.state.isActionNetworkError, isTrue);
+
+      // Организации пришли, а выбора ещё нет.
+      orgsStream.add([memberOrg('org1')]);
+      await pumpEventQueue();
+      expect(cubit.state.awaitsOrganizationSelection, isTrue);
+
+      await cubit.retryLastAction();
+
+      verifyStartedIn(null);
+      // Плашка «Повторить» снята: повторять нечего, экран ждёт выбора.
+      expect(cubit.state.actionStatus, FeatureStatus.initial);
+      expect(cubit.state.hasActionError, isFalse);
+
+      activeShiftLoad.complete(_shiftsPage(const []));
+      await cubit.close();
+    });
+
+    test('startShift без обязательной точки запрос не шлёт (обход через '
+        '«Начать в «X»» модалки подтверждения)', () async {
+      final org = memberOrg('org1').copyWith(requireWorkLocation: true);
+      stubOrganizations([org]);
+      stubStartShift(Task<Shift>.success(shiftIn('org1')));
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+      expect(cubit.state.selectedOrganizationId, 'org1');
+      expect(cubit.state.canStartShift, isFalse);
+
+      final result = await cubit.startShift();
+
+      expect(result, StartShiftResult.notStartable);
+      verifyNever(
+        () => shiftRepo.startShift(
+          organizationId: any(named: 'organizationId'),
+          latitude: any(named: 'latitude'),
+          longitude: any(named: 'longitude'),
+          workLocationId: any(named: 'workLocationId'),
+          workScheduleId: any(named: 'workScheduleId'),
+        ),
+      );
+      await cubit.close();
+    });
+
+    test(
+      '409, а после перечитки доступных организаций нет → ссылка на '
+      'персональную смену; флаг снимается, когда организации пришли',
+      () async {
+        // Сервер считает пользователя участником, клиент организаций не видит.
+        stubOrganizations(const []);
+        stubStartShift(
+          const Task<Shift>.failure(
+            ApiException.server(
+              message: 'Подтвердите персональную смену',
+              code: 'PERSONAL_SHIFT_NOT_CONFIRMED',
+            ),
+          ),
+        );
+        when(
+          () => shiftRepo.startShift(personalConfirmed: true),
+        ).thenAnswer((_) async => Task<Shift>.success(shiftIn(null)));
+
+        final cubit = buildCubit();
+        await pumpEventQueue();
+        expect(cubit.state.showPersonalShiftLink, isFalse);
+
+        final result = await cubit.startShift();
+        await pumpEventQueue();
+
+        expect(result, StartShiftResult.error);
+        expect(cubit.state.actionErrorCode, 'PERSONAL_SHIFT_NOT_CONFIRMED');
+        expect(cubit.state.personalConfirmationRequired, isTrue);
+        expect(cubit.state.showPersonalShiftLink, isTrue);
+        expect(cubit.state.selectedOrganizationId, isNull);
+        verify(() => orgRepo.fetchMyOrganizations()).called(2);
+        verifyStartedIn(null);
+
+        // Организации загрузились — тупик снят, обычный предвыбор.
+        orgsStream.add([memberOrg('org1')]);
+        await pumpEventQueue();
+
+        expect(cubit.state.personalConfirmationRequired, isFalse);
+        expect(cubit.state.selectedOrganizationId, 'org1');
+        await cubit.close();
+      },
+    );
+
+    test('перечитка после 409 зависла → по таймауту тупиковый исход, кнопка '
+        'не остаётся в loading', () {
+      fakeAsync((async) {
+        var calls = 0;
+        when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) {
+          calls++;
+          if (calls == 1) {
+            orgsStream.add(const []);
+            return Future<void>.value();
+          }
+          return Completer<void>().future;
+        });
+        stubStartShift(
+          const Task<Shift>.failure(
+            ApiException.server(
+              message: 'Подтвердите персональную смену',
+              code: 'PERSONAL_SHIFT_NOT_CONFIRMED',
+            ),
+          ),
+        );
+
+        final cubit = buildCubit();
+        async.flushMicrotasks();
+
+        unawaited(cubit.startShift());
+        async
+          ..flushMicrotasks()
+          ..elapse(const Duration(seconds: 5));
+        expect(cubit.state.isActionLoading, isTrue);
+
+        async.elapse(const Duration(seconds: 6));
+        expect(cubit.state.actionStatus, FeatureStatus.error);
+        expect(cubit.state.personalConfirmationRequired, isTrue);
+
+        cubit.close();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('перечитка после 409 падает не Exception (TypeError) → loading '
+        'снят, код ошибки в состоянии, сверка не заблокирована', () async {
+      var calls = 0;
+      when(() => orgRepo.fetchMyOrganizations()).thenAnswer((_) async {
+        calls++;
+        // Второй вызов — перечитка после 409 — падает, как при разборе
+        // битого ответа в OrganizationDataSource. Остальные отдают пустой
+        // список.
+        if (calls == 2) throw TypeError();
+        orgsStream.add(const []);
+      });
+      stubStartShift(
+        const Task<Shift>.failure(
+          ApiException.server(
+            message: 'Подтвердите персональную смену',
+            code: 'PERSONAL_SHIFT_NOT_CONFIRMED',
+          ),
+        ),
+      );
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+
+      // Ошибка программирования не гасится — уходит вызывающему коду.
+      await expectLater(cubit.startShift(), throwsA(isA<TypeError>()));
+
+      expect(cubit.state.isActionLoading, isFalse);
+      expect(cubit.state.actionStatus, FeatureStatus.error);
+      expect(cubit.state.actionErrorCode, 'PERSONAL_SHIFT_NOT_CONFIRMED');
+      // Исход тупика — по фактическому списку: доступных организаций нет.
+      expect(cubit.state.personalConfirmationRequired, isTrue);
+
+      cubit.onAppResumed();
+      await pumpEventQueue();
+      // 1 — init, 2 — сверка после возврата: _pollSync не заблокирован.
+      verify(
+        () => shiftRepo.getShifts(status: ShiftStatus.active, limit: 1),
+      ).called(2);
+      await cubit.close();
+    });
+
+    test('повторные startShift/startPersonalShift во время идущего старта '
+        'ничего не шлют и loading не снимают', () async {
+      stubOrganizations([memberOrg('org1')]);
+      final pending = Completer<Task<Shift>>();
+      when(
+        () => shiftRepo.startShift(
+          organizationId: any(named: 'organizationId'),
+          latitude: any(named: 'latitude'),
+          longitude: any(named: 'longitude'),
+          workLocationId: any(named: 'workLocationId'),
+          workScheduleId: any(named: 'workScheduleId'),
+        ),
+      ).thenAnswer((_) => pending.future);
+
+      final cubit = buildCubit();
+      await pumpEventQueue();
+
+      final first = cubit.startShift();
+      await pumpEventQueue();
+      expect(cubit.state.isActionLoading, isTrue);
+
+      expect(await cubit.startShift(), StartShiftResult.notStartable);
+      expect(await cubit.startPersonalShift(), StartShiftResult.notStartable);
+      expect(cubit.state.isActionLoading, isTrue);
+
+      pending.complete(Task<Shift>.success(shiftIn('org1')));
+      expect(await first, StartShiftResult.success);
+      verifyStartedIn('org1');
+      verifyNever(() => shiftRepo.startShift(personalConfirmed: true));
+      verifyNever(() => contextStorage.clear());
+      await cubit.close();
+    });
+
+    test('организации загружены, выбора нет → «Начать» закрыта, плашке '
+        'нечего показывать (A1/A5)', () {
+      final org = memberOrg('org1', name: 'АТЛЕТИКА');
+      final loaded = const ShiftTrackerState().copyWith(
+        organizations: const SectionData<List<Organization>>().toSuccess([org]),
+      );
+
+      expect(loaded.selectedOrganization, isNull);
+      expect(loaded.awaitsOrganizationSelection, isTrue);
+      expect(loaded.canStartShift, isFalse);
+
+      final selected = loaded.copyWith(selectedOrganizationId: 'org1');
+      expect(selected.selectedOrganization?.name, 'АТЛЕТИКА');
+      expect(selected.awaitsOrganizationSelection, isFalse);
+      expect(selected.canStartShift, isTrue);
     });
   });
 

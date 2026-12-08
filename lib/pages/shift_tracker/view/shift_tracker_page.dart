@@ -26,6 +26,7 @@ import 'package:smenka_mobile/pages/nearby_work_location_picker/view/nearby_work
 import 'package:smenka_mobile/pages/personal_shift_confirm/view/personal_shift_confirm_page.dart';
 import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_cubit.dart';
 import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_state.dart';
+import 'package:smenka_mobile/pages/shift_tracker/widgets/shift_org_context.dart';
 import 'package:smenka_mobile/pages/work_location_picker/view/work_location_picker_page.dart';
 import 'package:smenka_mobile/pages/work_schedule_picker/view/work_schedule_picker_page.dart';
 import 'package:smenka_mobile/widgets/app_button.dart';
@@ -36,7 +37,6 @@ import 'package:smenka_mobile/widgets/pwa_install_button.dart';
 
 part '../widgets/idle_shift_content.dart';
 part '../widgets/active_shift_content.dart';
-part '../widgets/org_selector.dart';
 part '../widgets/work_location_selector.dart';
 part '../widgets/work_schedule_selector.dart';
 part '../widgets/pause_list.dart';
@@ -134,12 +134,21 @@ class _ShiftTrackerViewState extends State<_ShiftTrackerView>
             // исчез и пользователь потерял бы возможность ретрая.
             if (state.actionStatus == FeatureStatus.error &&
                 !state.isActionNetworkError) {
+              // 409 PERSONAL_SHIFT_NOT_CONFIRMED без доступных организаций
+              // после перечитки — «смена начнётся в ней» было бы неправдой
+              // (shift_personal_guard): предлагаем обновить экран или
+              // начать персональную смену по ссылке.
+              final personalDeadEnd =
+                  state.actionErrorCode == 'PERSONAL_SHIFT_NOT_CONFIRMED' &&
+                  state.personalConfirmationRequired;
               context.modals.showError(
-                localizedErrorMessage(
-                  context,
-                  code: state.actionErrorCode,
-                  fallback: state.actionError,
-                ),
+                personalDeadEnd
+                    ? context.l10n.errorPersonalShiftNoOrganizations
+                    : localizedErrorMessage(
+                        context,
+                        code: state.actionErrorCode,
+                        fallback: state.actionError,
+                      ),
               );
             }
           },

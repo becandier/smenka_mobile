@@ -98,7 +98,7 @@ class ShiftHistoryContextCubit extends Cubit<ShiftHistoryContextState> {
   /// Ни в одном из авто-путей выбор НЕ сохраняется в [_contextStorage] —
   /// персистится только осознанный выбор пользователя (см.
   /// [selectOrganization]/[selectPersonal]/[selectAll]), по аналогии с
-  /// `ShiftTrackerCubit._maybePreselectContext`.
+  /// `ShiftTrackerCubit._ensureContextSelection`.
   void _resolveOrReconcile() {
     if (!state.organizations.isSuccess) return;
     final available = state.availableOrganizations;

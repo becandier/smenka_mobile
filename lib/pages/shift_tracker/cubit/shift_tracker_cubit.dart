@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:smenka_mobile/core/bloc/section_data.dart';
 import 'package:smenka_mobile/core/constants/feature_statuses.dart';
+import 'package:smenka_mobile/core/network/api_exceptions.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/services/geo_service.dart';
 import 'package:smenka_mobile/data/api/local/shift_context_storage.dart';
@@ -42,7 +43,12 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       orgs,
     ) {
       emit(state.copyWith(organizations: state.organizations.toSuccess(orgs)));
-      _maybePreselectContext();
+      // Тупик после 409 снят, как только клиент увидел доступные
+      // организации (см. _recoverFromUnconfirmedPersonalStart).
+      if (state.personalConfirmationRequired && state.hasOrganizations) {
+        emit(state.copyWith(personalConfirmationRequired: false));
+      }
+      _ensureContextSelection();
     });
     _watchConnectivity();
     _init();
@@ -106,14 +112,18 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
-  /// Предвыбор контекста применяется ровно один раз
-  bool _contextPreselectApplied = false;
+  /// Первая загрузка активной смены в [_init] завершилась — известно, идёт
+  /// ли смена. До этого предвыбор контекста не применяется: иначе он мог бы
+  /// выбрать организацию, пока ещё не ясно, идёт ли смена. От загрузки
+  /// организаций флаг не зависит: у Dio нет таймаутов, и зависший
+  /// `GET /organizations` иначе держал бы его вечно.
+  bool _activeShiftResolved = false;
 
-  /// Пользователь вручную менял контекст в селекторе
-  bool _contextSelectedManually = false;
-
-  /// _init завершён — известно, есть ли активная/приостановленная смена
-  bool _initCompleted = false;
+  /// Сколько ждать перечитки организаций после 409
+  /// `PERSONAL_SHIFT_NOT_CONFIRMED`, прежде чем показать исход. Кнопка всё
+  /// это время в loading; у Dio нет таймаутов, без ограничения зависший
+  /// запрос держал бы её вечно.
+  static const _organizationsRecoveryTimeout = Duration(seconds: 10);
 
   @override
   void emit(ShiftTrackerState state) {
@@ -244,68 +254,119 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   }
 
   Future<void> _init() async {
-    await Future.wait([
-      _loadActiveShift(),
-      _organizationRepository.fetchMyOrganizations(),
-    ]);
-    _initCompleted = true;
-    _maybePreselectContext();
+    // Организации не держат init: их список приходит в подписку
+    // [_orgSubscription], и предвыбор срабатывает на любой его приход —
+    // хоть из этого запроса, хоть из pull-to-refresh или возврата из фона.
+    unawaited(_refetchOrganizations());
+    await _loadActiveShift();
+    _activeShiftResolved = true;
+    _ensureContextSelection();
     unawaited(_loadChecklistGrace());
   }
 
-  /// Предвыбор контекста смены (shift_org_default, инверсия дефолта
-  /// shift_quick_start).
+  /// Перечитывает организации пользователя: свежий список приходит в
+  /// подписку [_orgSubscription], она же применяет предвыбор.
   ///
-  /// Применяется один раз после завершения [_init], когда известно,
-  /// есть ли активная/приостановленная смена, и организации загружены.
-  /// Ручной выбор пользователя не перетирается; повторные эмиты
-  /// [OrganizationRepository.watchMyOrganizations] выбор не передёргивают.
+  /// [OrganizationRepository.fetchMyOrganizations] сообщает о сбое
+  /// исключением, а не `Task`. Сбой гасится здесь: в стриме остаётся
+  /// прежний список, а без организаций «Начать» работает как раньше
+  /// (shift_personal_guard, A6).
+  Future<void> _refetchOrganizations() async {
+    try {
+      await _organizationRepository.fetchMyOrganizations();
+    } on Exception catch (_) {
+      // Сеть/сервер недоступны — повторим при следующей сверке.
+    }
+  }
+
+  /// Инвариант контекста idle-экрана (shift_personal_guard, блок A): при
+  /// успешно загруженных доступных организациях
+  /// ([ShiftTrackerState.availableOrganizations], `myRole != owner`)
+  /// `selectedOrganizationId` — всегда одна из них, и обычная «Начать» не
+  /// уходит без `organization_id`.
   ///
-  /// Правило (mobile.md, блок A): (1) сохранённый `org_id` есть среди
-  /// доступных для смены организаций
-  /// ([ShiftTrackerState.availableOrganizations], т.е. `myRole != owner`) →
-  /// подставить её; (2) иначе, если доступных
-  /// организаций одна и более → первая в порядке репозитория (раньше — только
-  /// при ровно одной, персональная была дефолтом при двух и более — тот самый
-  /// баг); (3) доступных организаций нет → персональный контекст остаётся
-  /// дефолтом. Легаси-маркер `personal` (шёл до этой фичи) на предвыбор
-  /// больше не влияет — игнорируется и чистится из хранилища.
-  void _maybePreselectContext() {
-    if (_contextPreselectApplied || _contextSelectedManually) return;
-    if (!_initCompleted || !state.organizations.isSuccess) return;
-
-    _contextPreselectApplied = true;
-
-    if (state.hasActiveShift || state.selectedOrganizationId != null) return;
+  /// Раньше предвыбор срабатывал не более раза и «сгорал», если экран
+  /// открывали при активной смене: после её завершения выбор оставался
+  /// `null`, и «Начать» молча стартовала персональную смену. Теперь метод
+  /// идемпотентен и вызывается при каждом событии, которое может нарушить
+  /// инвариант: после загрузки активной смены в [_init], на каждый эмит
+  /// организаций, после
+  /// завершения смены ([finishShift], авто-завершение из [_pollSync]), когда
+  /// сверка показала, что активной смены нет, и после 409
+  /// `PERSONAL_SHIFT_NOT_CONFIRMED`.
+  ///
+  /// Порядок:
+  /// 1. Пока неизвестно, идёт ли смена ([_activeShiftResolved]), организации
+  ///    не загружены или смена идёт — ничего не трогаем (shift_org_default:
+  ///    активная смена не меняет выбор).
+  /// 2. Завершилась организационная смена и её организация доступна →
+  ///    выбор на ней ([finishedOrganizationId], A4, `shift_quick_start`).
+  /// 3. Текущий выбор (ручной или прежний предвыбор) доступен → не трогаем
+  ///    (A3).
+  /// 4. Доступных организаций нет → персональный контекст (`null`).
+  /// 5. Иначе правило A из `shift_org_default`: см. [_defaultOrganizationId].
+  ///
+  /// Возвращает `true`, если выбор поменялся: тогда графики для нового
+  /// контекста уже перезапрошены ([_applyContextSelection]).
+  bool _ensureContextSelection({String? finishedOrganizationId}) {
+    if (!_activeShiftResolved || !state.organizations.isSuccess) return false;
+    if (state.hasActiveShift) return false;
 
     final orgs = state.availableOrganizations;
-    final savedMarker = _contextStorage.read();
+    final current = state.selectedOrganizationId;
 
-    if (savedMarker == ShiftContextStorage.personalMarker) {
-      // Легаси-маркер персональной смены (до shift_org_default) больше не
-      // подставляется и не имеет смысла как значение — чистим, дальше
-      // действует правило A наравне со случаем «маркера нет вовсе».
+    if (finishedOrganizationId != null &&
+        orgs.any((org) => org.id == finishedOrganizationId)) {
+      if (current == finishedOrganizationId) return false;
+      _applyContextSelection(finishedOrganizationId);
+      return true;
+    }
+
+    if (current != null && orgs.any((org) => org.id == current)) return false;
+
+    if (orgs.isEmpty) {
+      // Выбранная организация пропала, других нет — назад в персональный
+      // контекст, иначе старт ушёл бы с чужим `organization_id` (403).
+      if (current == null) return false;
+      _applyContextSelection(null);
+      return true;
+    }
+
+    _applyContextSelection(_defaultOrganizationId(orgs));
+    return true;
+  }
+
+  /// Правило A `shift_org_default`: сохранённый `org_id` среди доступных →
+  /// он, иначе первая доступная в порядке репозитория. Сохранённого
+  /// валидного контекста может не быть: маркера нет, лежит легаси-маркер
+  /// `personal` (он больше не подставляется и чистится) либо организация
+  /// пропала из доступных (исключили, удалили, стал owner).
+  String _defaultOrganizationId(List<Organization> orgs) {
+    final saved = _contextStorage.read();
+    if (saved == ShiftContextStorage.personalMarker) {
       unawaited(_contextStorage.clear());
+      return orgs.first.id;
     }
+    if (saved != null && orgs.any((org) => org.id == saved)) return saved;
+    return orgs.first.id;
+  }
 
-    String? preselectedId;
-    if (savedMarker != null &&
-        savedMarker != ShiftContextStorage.personalMarker &&
-        orgs.any((org) => org.id == savedMarker)) {
-      preselectedId = savedMarker;
-    } else if (orgs.isNotEmpty) {
-      // Сохранённого валидного org-контекста нет (маркера нет, был `personal`,
-      // либо организация пропала из доступных — исключили/удалили/стал
-      // owner) → первая доступная.
-      preselectedId = orgs.first.id;
-    }
-
-    if (preselectedId != null) {
-      emit(state.copyWith(selectedOrganizationId: preselectedId));
-      // См. selectOrganization: при гео-проверке точка неизвестна заранее —
-      // список графиков грузится только внутри startShift().
-      if (state.showWorkLocationSelector) unawaited(_loadSchedules());
-    }
+  /// Ставит контекст, выбранный предвыбором, и сбрасывает зависящие от
+  /// организации точку и график: как и при ручном [selectOrganization],
+  /// они не должны «перетекать» в другую org. Хранилище не трогает: в нём
+  /// только ручной выбор пользователя.
+  void _applyContextSelection(String? organizationId) {
+    emit(
+      state.copyWith(
+        selectedOrganizationId: organizationId,
+        selectedWorkLocation: null,
+        selectedWorkScheduleId: null,
+        schedules: const SectionData(),
+      ),
+    );
+    // См. selectOrganization: при гео-проверке точка неизвестна заранее —
+    // список графиков грузится только внутри startShift().
+    if (state.showWorkLocationSelector) unawaited(_loadSchedules());
   }
 
   Future<void> _loadActiveShift() async {
@@ -364,7 +425,6 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   /// выбирает только между организациями, персональная смена — отдельная
   /// ссылка с подтверждением, см. [startPersonalShift]).
   void selectOrganization(String organizationId) {
-    _contextSelectedManually = true;
     // Смена контекста сбрасывает выбранную точку: точка принадлежит конкретной
     // организации и не должна «перетекать» в другую org. Набор графиков
     // зависит от org+точки — сбрасываем и его тоже.
@@ -502,6 +562,27 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   ({double? lat, double? lng})? _pendingStartCoords;
 
   Future<StartShiftResult> startShift() async {
+    // Старт уже идёт (в т.ч. перечитка организаций после 409) — повторный
+    // вызов ничего не шлёт и состояние идущего старта не трогает.
+    if (state.isActionLoading) return StartShiftResult.notStartable;
+    // Кнопка «Начать» уже закрыта по [ShiftTrackerState.canStartShift], но
+    // startShift() зовут и мимо неё: «Повторить» после сетевой ошибки
+    // ([retryLastAction]), «Начать в «X»» модалки подтверждения, повтор из
+    // гео-диалогов. Без проверки здесь они отправили бы старт без
+    // организации при известном членстве (shift_personal_guard, A1) либо
+    // без обязательной точки/графика. Запрос не уходит; прошлую ошибку
+    // снимаем, чтобы плашка «Повторить» не висела без действия — экран сам
+    // показывает, чего не хватает.
+    if (!state.canStartShift) {
+      emit(
+        state.copyWith(
+          actionStatus: FeatureStatus.initial,
+          actionError: null,
+          actionErrorCode: null,
+        ),
+      );
+      return StartShiftResult.notStartable;
+    }
     _lastAction = startShift;
     emit(
       state.copyWith(
@@ -615,6 +696,9 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   /// остаётся организационным, как был до тапа по ссылке»). Персональная
   /// смена не поддерживает гео-проверку/точку/график — запрос уходит без них.
   Future<StartShiftResult> startPersonalShift() async {
+    // Идёт другой старт — второй запрос не отправляем, состояние не трогаем
+    // (ссылка «Начать персональную смену» в это время и так неактивна).
+    if (state.isActionLoading) return StartShiftResult.notStartable;
     _lastAction = startPersonalShift;
     // Осознанный выбор персональной смены — не запоминается (mobile.md, блок
     // C): ранее сохранённый `org_id`, если был, больше не годится как
@@ -630,11 +714,14 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       ),
     );
 
-    // Без аргументов: все параметры (organizationId/latitude/longitude/
+    // Параметры контекста (organizationId/latitude/longitude/
     // workLocationId/workScheduleId) остаются `null` по умолчанию —
     // намеренно не читаем их из состояния, в отличие от _performStart
-    // (org-контекст на экране не трогаем).
-    final result = await _shiftRepository.startShift();
+    // (org-контекст на экране не трогаем). `personalConfirmed` — явное
+    // подтверждение персональной смены (shift_personal_guard, B1): только
+    // этот путь его передаёт, без него сервер отклонит персональный старт
+    // участника организации (409 PERSONAL_SHIFT_NOT_CONFIRMED).
+    final result = await _shiftRepository.startShift(personalConfirmed: true);
 
     return result.fold(
       onSuccess: (shift) {
@@ -936,6 +1023,11 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       workScheduleId: startableScheduleId,
     );
 
+    final error = result.errorOrNull;
+    if (error != null && error.code == 'PERSONAL_SHIFT_NOT_CONFIRMED') {
+      return _recoverFromUnconfirmedPersonalStart(error);
+    }
+
     return result.fold(
       onSuccess: (shift) {
         emit(
@@ -984,6 +1076,54 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
         return StartShiftResult.error;
       },
     );
+  }
+
+  /// 409 `PERSONAL_SHIFT_NOT_CONFIRMED` (shift_personal_guard, B2): сервер
+  /// знает о членстве в организации, а клиент — нет. Сюда доходит только
+  /// старт без `organization_id`, то есть когда доступных организаций клиент
+  /// не видит ([startShift] закрыт при известных организациях без выбора).
+  ///
+  /// Перечитываем организации (не дольше [_organizationsRecoveryTimeout],
+  /// кнопка всё это время в loading) и только потом публикуем ошибку: текст
+  /// тоста зависит от исхода. Свежий список успевает прийти в подписку
+  /// раньше, чем возобновится `await`: репозиторий кладёт его в стрим до
+  /// завершения запроса.
+  /// - Организации появились → предвыбор, тост «смена начнётся в ней».
+  /// - Доступных организаций по-прежнему нет → тупик: «Начать» снова
+  ///   получила бы 409. Ставим
+  ///   [ShiftTrackerState.personalConfirmationRequired]: экран показывает
+  ///   ссылку «Начать персональную смену» с модалкой подтверждения (она шлёт
+  ///   `personal_confirmed: true`) и другой текст тоста. Флаг снимается, как
+  ///   только организации загрузятся.
+  ///
+  /// Старт автоматически НЕ повторяем ни в одном исходе.
+  ///
+  /// Ошибка действия пишется в `finally`: перечитка может упасть не
+  /// `Exception` (например, `TypeError` при разборе ответа), а такие ошибки
+  /// [_refetchOrganizations] намеренно не гасит. Без `finally` кнопка
+  /// осталась бы в loading навсегда, а с ней и [_pollSync]. Исход тупика
+  /// тогда считается по фактическому списку в состоянии; сама ошибка
+  /// уходит дальше вызывающему коду.
+  Future<StartShiftResult> _recoverFromUnconfirmedPersonalStart(
+    ApiException error,
+  ) async {
+    try {
+      await _refetchOrganizations().timeout(
+        _organizationsRecoveryTimeout,
+        onTimeout: () {},
+      );
+      _ensureContextSelection();
+    } finally {
+      emit(
+        state.copyWith(
+          actionStatus: FeatureStatus.error,
+          actionError: error.message,
+          actionErrorCode: error.code,
+          personalConfirmationRequired: !state.hasOrganizations,
+        ),
+      );
+    }
+    return StartShiftResult.error;
   }
 
   /// Перезапрашивает список графиков после `SCHEDULE_NOT_AVAILABLE`/
@@ -1133,6 +1273,10 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
             elapsedSeconds: 0,
           ),
         );
+        // Экран мог открыться при уже идущей смене, тогда выбора ещё нет
+        // (shift_personal_guard: тот самый прод-баг). После орг-смены выбор
+        // остаётся на её организации, после персональной — правило A.
+        _ensureContextSelection(finishedOrganizationId: shift.organizationId);
         // Смена только что завершилась — если у неё остались незакрытые
         // обязательные пункты, сразу проверяем окно дозаполнения (mobile.md,
         // п.2), не дожидаясь следующего резюма/pull-to-refresh.
@@ -1157,7 +1301,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   Future<void> refresh() async {
     await Future.wait([
       _pollSync(),
-      _organizationRepository.fetchMyOrganizations(),
+      _refetchOrganizations(),
       _loadChecklistGrace(),
     ]);
   }
@@ -1183,13 +1327,11 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   /// и т.п. настройки раньше обновлялись только pull-to-refresh, поэтому
   /// админ, переключивший геопроверку, не подхватывался у уже открытой
   /// вкладки — тот же `fetchMyOrganizations()`, что и в [refresh], пушит
-  /// свежие данные в уже действующую подписку `_orgSubscription`, не трогая
-  /// текущий выбор (`_maybePreselectContext` срабатывает не более раза).
+  /// свежие данные в уже действующую подписку `_orgSubscription`. Текущий
+  /// выбор она не трогает, пока организация доступна
+  /// ([_ensureContextSelection]).
   Future<void> _refreshVisibleContext() async {
-    await Future.wait([
-      _pollSync(),
-      _organizationRepository.fetchMyOrganizations(),
-    ]);
+    await Future.wait([_pollSync(), _refetchOrganizations()]);
     if (!state.hasActiveShift &&
         state.isOrgShift &&
         state.showWorkLocationSelector) {
@@ -1353,6 +1495,7 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
         if (_timer == null) _startTimer(found);
       } else if (state.hasActiveShift) {
         // Сервер: активной/приостановленной смены больше нет → авто-завершена.
+        final finishedOrganizationId = state.activeShift.data?.organizationId;
         _stopTimer();
         emit(
           state.copyWith(
@@ -1361,14 +1504,23 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
             shiftAutoFinished: true,
           ),
         );
+        // Как и после ручного finishShift — восстанавливаем инвариант
+        // выбора (shift_personal_guard, A2/A4).
+        final reselected = _ensureContextSelection(
+          finishedOrganizationId: finishedOrganizationId,
+        );
         // Список графиков к моменту авто-финиша устарел (тот самый прод-баг,
         // mobile.md, контекст) — перезапрашиваем вместе с возвратом в idle.
         // Только для организаций без гео-проверки: у гео-check список на
         // idle-экране не грузится заранее вовсе (см. showWorkLocationSelector).
-        if (state.isOrgShift && state.showWorkLocationSelector) {
+        // Если предвыбор сменил организацию, он уже перезапросил графики сам.
+        if (!reselected && state.isOrgShift && state.showWorkLocationSelector) {
           unawaited(_loadSchedules());
         }
         unawaited(_loadChecklistGrace());
+      } else {
+        // Активной смены не было и нет — сверка лишь подтверждает idle.
+        _ensureContextSelection();
       }
     } finally {
       _syncing = false;
@@ -1466,4 +1618,11 @@ enum StartShiftResult {
   /// «Вы вне рабочих зон» (см. [ShiftTrackerState.nearestOutsideHint] для
   /// подсказки о ближайшей точке) с «Повторить», запускающим сценарий заново.
   noNearbyWorkLocation,
+
+  /// Старт сейчас невозможен по состоянию экрана
+  /// ([ShiftTrackerState.canStartShift] — нет выбора организации, точки,
+  /// графика, графики грузятся или окно закрыто). Запрос не отправлялся;
+  /// UI ничего не показывает: экран уже отражает причину (заблокированная
+  /// «Начать», заглушка плашки, поле точки/графика).
+  notStartable,
 }

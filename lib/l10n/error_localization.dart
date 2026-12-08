@@ -64,6 +64,9 @@ String localizedErrorMessage(
     'SCHEDULE_NOT_FOUND' => l10n.errorScheduleNotFound,
     // schedule_window_enforcement: старт вне окна графика
     'SCHEDULE_WINDOW_CLOSED' => l10n.errorScheduleWindowClosed,
+    // shift_personal_guard: персональный старт участника организации без
+    // явного подтверждения — клиент перечитывает организации и предвыбирает
+    'PERSONAL_SHIFT_NOT_CONFIRMED' => l10n.errorPersonalShiftNotConfirmed,
     // shift_geo_photo_fallback: фото вместо координат при старте смены
     'GEO_FALLBACK_PHOTO_INVALID' => l10n.errorGeoFallbackPhotoInvalid,
     'OVERTIME_ALREADY_REQUESTED' => l10n.errorOvertimeAlreadyRequested,

@@ -70,6 +70,7 @@ class ShiftRepositoryImpl with TaskHandler implements ShiftRepository {
     String? workScheduleId,
     String? geoFallbackPhotoId,
     String? geoFallbackReason,
+    bool personalConfirmed = false,
   }) {
     return execute(() async {
       final dto = await _dataSource.startShift(
@@ -80,6 +81,7 @@ class ShiftRepositoryImpl with TaskHandler implements ShiftRepository {
         workScheduleId: workScheduleId,
         geoFallbackPhotoId: geoFallbackPhotoId,
         geoFallbackReason: geoFallbackReason,
+        personalConfirmed: personalConfirmed,
       );
       return dto.toDomain();
     });
