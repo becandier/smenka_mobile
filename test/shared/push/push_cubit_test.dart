@@ -86,6 +86,7 @@ void main() {
   PushCubit build({
     DateTime Function()? now,
     Duration browserTimeout = PushCubit.defaultBrowserTimeout,
+    List<Duration> retryDelays = PushCubit.defaultRegistrationRetryDelays,
   }) => PushCubit(
     repository: repository,
     storage: storage,
@@ -94,6 +95,7 @@ void main() {
     foreground: foreground,
     now: now,
     browserTimeout: browserTimeout,
+    registrationRetryDelays: retryDelays,
   );
 
   /// Дать отработать цепочке `_bootstrap` (несколько await подряд).
@@ -409,6 +411,139 @@ void main() {
       expect(platform.deleteTokenCalls, 0);
       expect(storage.deviceUserId, _userB);
       expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+  });
+
+  group('повтор регистрации после временной ошибки', () {
+    const delays = [
+      Duration(milliseconds: 10),
+      Duration(milliseconds: 20),
+      Duration(milliseconds: 30),
+    ];
+    const offline = Task<PushDevice>.failure(
+      ApiException.network(message: 'offline', code: 'NETWORK_ERROR'),
+    );
+    const badGateway = Task<PushDevice>.failure(
+      ApiException.server(message: 'Bad Gateway', code: 'UNKNOWN_ERROR'),
+    );
+
+    var registrationCalls = 0;
+    int registrations() => registrationCalls;
+
+    void answerRegistrations(List<Task<PushDevice>> answers) {
+      registrationCalls = 0;
+      when(
+        () => repository.registerDevice(
+          token: any(named: 'token'),
+          platform: any(named: 'platform'),
+          userAgent: any(named: 'userAgent'),
+        ),
+      ).thenAnswer((_) async {
+        registrationCalls++;
+        return answers.isEmpty ? Task.success(_device) : answers.removeAt(0);
+      });
+    }
+
+    Future<void> wait(Duration duration) =>
+        Future<void>.delayed(duration + const Duration(milliseconds: 5));
+
+    test('сеть и 5xx/502 → повтор по паузам до успеха', () async {
+      answerRegistrations([offline, badGateway]);
+      final cubit = build(retryDelays: delays);
+      await settle();
+      expect(cubit.state.isRegistered, isFalse);
+
+      await wait(delays[0]);
+      await wait(delays[1]);
+
+      expect(registrations(), 3);
+      expect(cubit.state.isRegistered, isTrue);
+      expect(storage.deviceId, 'device-1');
+      await cubit.close();
+    });
+
+    test('500 бэкенда (ERROR) — тоже временная', () async {
+      answerRegistrations([
+        const Task<PushDevice>.failure(
+          ApiException.server(message: 'Внутренняя ошибка', code: 'ERROR'),
+        ),
+      ]);
+      final cubit = build(retryDelays: delays);
+      await settle();
+
+      await wait(delays[0]);
+
+      expect(registrations(), 2);
+      expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+
+    test('4xx — без повтора', () async {
+      answerRegistrations([
+        const Task<PushDevice>.failure(
+          ApiException.validation(
+            message: 'bad',
+            errors: {},
+            code: 'VALIDATION_ERROR',
+          ),
+        ),
+      ]);
+      final cubit = build(retryDelays: delays);
+      await settle();
+
+      await wait(delays.last * 2);
+
+      expect(registrations(), 1);
+      expect(cubit.state.isRegistered, isFalse);
+      await cubit.close();
+    });
+
+    test('паузы кончились → повтор при возврате во вкладку', () async {
+      answerRegistrations([offline, offline, offline, offline]);
+      final cubit = build(retryDelays: delays);
+      await settle();
+      for (final delay in delays) {
+        await wait(delay);
+      }
+      expect(registrations(), 4);
+      await wait(delays.last * 2);
+      expect(registrations(), 4);
+
+      foreground
+        ..setForeground(value: false)
+        ..setForeground(value: true);
+      await settle();
+
+      expect(registrations(), 5);
+      expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+
+    test('возврат во вкладку не ждёт таймер', () async {
+      answerRegistrations([offline]);
+      final cubit = build(retryDelays: [const Duration(minutes: 1)]);
+      await settle();
+
+      foreground
+        ..setForeground(value: false)
+        ..setForeground(value: true);
+      await settle();
+
+      expect(registrations(), 2);
+      expect(cubit.state.isRegistered, isTrue);
+      await cubit.close();
+    });
+
+    test('выход отменяет повтор', () async {
+      answerRegistrations([offline]);
+      final cubit = build(retryDelays: delays);
+      await settle();
+
+      authNotifier.setState(const AuthState.unauthenticated());
+      await wait(delays.last * 2);
+
+      expect(registrations(), 1);
       await cubit.close();
     });
   });

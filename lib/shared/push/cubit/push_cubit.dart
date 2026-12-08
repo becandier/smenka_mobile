@@ -29,6 +29,7 @@ class PushCubit extends Cubit<PushState> {
     AppForegroundSource? foreground,
     DateTime Function()? now,
     Duration browserTimeout = defaultBrowserTimeout,
+    List<Duration> registrationRetryDelays = defaultRegistrationRetryDelays,
   }) : _repository = repository,
        _storage = storage,
        _authRepository = authRepository,
@@ -36,6 +37,7 @@ class PushCubit extends Cubit<PushState> {
        _platform = platform,
        _now = now ?? DateTime.now,
        _browserTimeout = browserTimeout,
+       _retryDelays = registrationRetryDelays,
        super(const PushState()) {
     _init(foreground);
   }
@@ -53,6 +55,20 @@ class PushCubit extends Cubit<PushState> {
   /// переключатель — в `isBusy`.
   static const defaultBrowserTimeout = Duration(seconds: 20);
 
+  /// Паузы перед повторами регистрации после временной ошибки
+  /// `POST /push/devices`. Дальше — только при возврате во вкладку.
+  static const defaultRegistrationRetryDelays = [
+    Duration(minutes: 1),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
+  /// Временные ошибки регистрации (повторяем): нет сети, необработанная
+  /// ошибка бэкенда (500 `ERROR`), ответ прокси без конверта (502/503/504
+  /// при выкатке → `UNKNOWN_ERROR`). Остальные коды — ответ на сам запрос
+  /// (4xx), повтор его не изменит.
+  static const _retryableCodes = {'UNKNOWN_ERROR', 'ERROR'};
+
   /// Устройства уже нет на сервере (`DELETE /push/devices/{id}`): для
   /// выключения это успех.
   static const deviceNotFoundCode = 'PUSH_DEVICE_NOT_FOUND';
@@ -67,6 +83,13 @@ class PushCubit extends Cubit<PushState> {
   final WebPushPlatformApi _platform;
   final DateTime Function() _now;
   final Duration _browserTimeout;
+  final List<Duration> _retryDelays;
+
+  /// Повтор регистрации после временной ошибки: таймер, номер следующей
+  /// паузы и признак «последняя попытка упала временной ошибкой».
+  Timer? _retryTimer;
+  int _retryAttempt = 0;
+  bool _retryPending = false;
 
   AppForegroundSource? _foreground;
   StreamSubscription<bool>? _foregroundSubscription;
@@ -167,6 +190,7 @@ class PushCubit extends Cubit<PushState> {
     _wasAuthenticated = authenticated;
     _session++;
     _vapidKey = null;
+    _resetRetry();
     _userId = authenticated ? _authRepository.currentUserId : null;
 
     if (!authenticated) {
@@ -324,13 +348,18 @@ class PushCubit extends Cubit<PushState> {
     final permission = _platform.permission;
     final permissionChanged = permission != state.permission;
     final isBannerSnoozed = _isBannerSnoozed();
-    if (!permissionChanged && isBannerSnoozed == state.isBannerSnoozed) return;
-    emit(
-      state.copyWith(permission: permission, isBannerSnoozed: isBannerSnoozed),
-    );
+    if (permissionChanged || isBannerSnoozed != state.isBannerSnoozed) {
+      emit(
+        state.copyWith(
+          permission: permission,
+          isBannerSnoozed: isBannerSnoozed,
+        ),
+      );
+    }
     // Разрешение отзывали и выдали снова — у браузера новая подписка, поэтому
-    // регистрируем и при сохранённом устройстве.
-    if (permissionChanged && state.canAutoRegister) {
+    // регистрируем и при сохранённом устройстве. Прошлая регистрация упала
+    // временной ошибкой — повтор сразу, не дожидаясь таймера.
+    if ((permissionChanged || _retryPending) && state.canAutoRegister) {
       unawaited(_register(_session));
     }
   }
@@ -415,6 +444,7 @@ class PushCubit extends Cubit<PushState> {
     await _deleteToken();
     await _storage.clearDevice();
     await _storage.setDisabledFor(_userId, disabled: true);
+    _resetRetry();
     if (!_isStale(session)) {
       emit(state.copyWith(isRegistered: false, isDisabledByUser: true));
     }
@@ -447,7 +477,12 @@ class PushCubit extends Cubit<PushState> {
   Future<ApiException?> _register(int session) {
     final running = _registration;
     if (running != null && _registrationSession == session) return running;
-    final registration = _registerExclusive(session);
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final registration = _registerExclusive(session).then((error) {
+      _onRegistrationResult(session, error);
+      return error;
+    });
     _registration = registration;
     _registrationSession = session;
     return registration.whenComplete(() {
@@ -504,6 +539,35 @@ class PushCubit extends Cubit<PushState> {
     });
   }
 
+  /// Временная ошибка `POST /push/devices` (сеть, 5xx) — повтор через
+  /// [_retryDelays] и при возврате во вкладку; успех или ошибка запроса
+  /// (4xx) повторы сбрасывают.
+  void _onRegistrationResult(int session, ApiException? error) {
+    if (_isStale(session)) return;
+    final retryable =
+        error != null &&
+        (error is NetworkException || _retryableCodes.contains(error.code));
+    if (!retryable) {
+      _resetRetry();
+      return;
+    }
+    _retryPending = true;
+    if (_retryAttempt >= _retryDelays.length) return;
+    final delay = _retryDelays[_retryAttempt++];
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_isStale(session) || !state.canAutoRegister) return;
+      unawaited(_register(session));
+    });
+  }
+
+  void _resetRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryAttempt = 0;
+    _retryPending = false;
+  }
+
   /// Сессия вкладки всё ещё та, что в общем хранилище
   /// (`AuthRepository.confirmSession`). Нет — вкладка устарела: в другой
   /// вкладке вышли или вошёл другой пользователь. Регистрация или удаление
@@ -528,6 +592,7 @@ class PushCubit extends Cubit<PushState> {
 
   @override
   Future<void> close() async {
+    _resetRetry();
     if (_platform.isWeb) _authNotifier.removeListener(_onAuthChanged);
     _foreground?.dispose();
     await _foregroundSubscription?.cancel();
