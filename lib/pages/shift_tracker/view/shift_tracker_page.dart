@@ -26,6 +26,7 @@ import 'package:smenka_mobile/pages/nearby_work_location_picker/view/nearby_work
 import 'package:smenka_mobile/pages/personal_shift_confirm/view/personal_shift_confirm_page.dart';
 import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_cubit.dart';
 import 'package:smenka_mobile/pages/shift_tracker/cubit/shift_tracker_state.dart';
+import 'package:smenka_mobile/pages/shift_tracker/widgets/shift_org_context.dart';
 import 'package:smenka_mobile/pages/work_location_picker/view/work_location_picker_page.dart';
 import 'package:smenka_mobile/pages/work_schedule_picker/view/work_schedule_picker_page.dart';
 import 'package:smenka_mobile/widgets/app_button.dart';
@@ -36,7 +37,6 @@ import 'package:smenka_mobile/widgets/pwa_install_button.dart';
 
 part '../widgets/idle_shift_content.dart';
 part '../widgets/active_shift_content.dart';
-part '../widgets/org_selector.dart';
 part '../widgets/work_location_selector.dart';
 part '../widgets/work_schedule_selector.dart';
 part '../widgets/pause_list.dart';

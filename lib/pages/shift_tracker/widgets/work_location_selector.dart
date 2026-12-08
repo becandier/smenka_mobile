@@ -2,7 +2,7 @@ part of '../view/shift_tracker_page.dart';
 
 /// Поле выбора рабочей точки на idle-экране (когда гео выключена). Открывает
 /// модалку [WorkLocationPickerRoute]; результат уходит в кубит. Визуально
-/// повторяет [_OrgSelector] (OutlineInputBorder).
+/// повторяет селектор организации из `ShiftOrgContext` (OutlineInputBorder).
 class _WorkLocationSelector extends StatelessWidget {
   const _WorkLocationSelector({required this.state});
 
