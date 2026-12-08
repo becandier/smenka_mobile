@@ -1356,13 +1356,25 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
   /// обязательные пункты, либо окно истекло, пока он там был.
   Future<void> refreshChecklistGrace() => _loadChecklistGrace();
 
+  /// Номер последней проверки окна дозаполнения: ответ более ранней,
+  /// пришедший позже, не перетирает свежий (см. [_loadChecklistGrace]).
+  int _checklistGraceLoadId = 0;
+
   /// Проверяет, есть ли у сотрудника последняя завершённая смена с открытым
   /// окном дозаполнения чек-листа — источник «заметного блока» на
   /// idle-экране (mobile.md, п.2). Дешёвый предфильтр по
   /// `Shift.hasIncompleteRequiredChecklists` (сервер сам держит его
   /// актуальным весь период окна, backend.md) экономит второй запрос, когда
   /// дозаполнять нечего.
+  ///
+  /// Сетевой сбой оставляет последнее известное состояние блока: погасить
+  /// его из-за сбоя перечитывания (по возврату, сигналу изменения чек-листа)
+  /// значило бы спрятать незаполненный чек-лист. Блок всё равно гаснет сам
+  /// по серверному дедлайну.
   Future<void> _loadChecklistGrace() async {
+    final loadId = ++_checklistGraceLoadId;
+    bool isStale() => isClosed || loadId != _checklistGraceLoadId;
+
     if (state.hasActiveShift) {
       _clearChecklistGrace();
       return;
@@ -1372,11 +1384,14 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
       status: ShiftStatus.finished,
       limit: 1,
     );
-    if (isClosed) return;
-    final shift = result.fold(
-      onSuccess: (paginator) => paginator.data?.firstOrNull,
-      onFailure: (_) => null,
-    );
+    if (isStale()) return;
+    final Shift? shift;
+    switch (result) {
+      case TaskSuccess(:final data):
+        shift = data.data?.firstOrNull;
+      case TaskFailure():
+        return;
+    }
 
     if (shift == null ||
         shift.organizationId == null ||
@@ -1388,15 +1403,18 @@ class ShiftTrackerCubit extends Cubit<ShiftTrackerState> {
     final checklistsResult = await _checklistRepository.getShiftChecklists(
       shift.id,
     );
-    if (isClosed) return;
-    final deadline = checklistsResult.fold(
-      onSuccess: (items) => items
-          .where((i) => i.fillAllowed && i.fillDeadlineAt != null)
-          .map((i) => i.fillDeadlineAt)
-          .whereType<DateTime>()
-          .firstOrNull,
-      onFailure: (_) => null,
-    );
+    if (isStale()) return;
+    final DateTime? deadline;
+    switch (checklistsResult) {
+      case TaskSuccess(data: final items):
+        deadline = items
+            .where((i) => i.fillAllowed && i.fillDeadlineAt != null)
+            .map((i) => i.fillDeadlineAt)
+            .whereType<DateTime>()
+            .firstOrNull;
+      case TaskFailure():
+        return;
+    }
 
     if (deadline == null) {
       _clearChecklistGrace();
