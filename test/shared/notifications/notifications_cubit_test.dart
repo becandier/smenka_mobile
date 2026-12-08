@@ -1,14 +1,47 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:smenka_mobile/core/constants/feature_statuses.dart';
 import 'package:smenka_mobile/core/models/default_paginator.dart';
 import 'package:smenka_mobile/core/network/api_exceptions.dart';
 import 'package:smenka_mobile/core/network/task.dart';
+import 'package:smenka_mobile/core/services/app_foreground.dart';
+import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
+import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 import 'package:smenka_mobile/data/domain/notification/_notification.dart';
 import 'package:smenka_mobile/shared/notifications/_notifications.dart';
 
 class _MockNotificationRepository extends Mock
     implements NotificationRepository {}
+
+/// Управляемый «передний план» вместо `WidgetsBinding`.
+class _FakeForeground implements AppForegroundSource {
+  _FakeForeground({bool isForeground = true}) : _isForeground = isForeground;
+
+  final StreamController<bool> _changes = StreamController<bool>.broadcast();
+  bool _isForeground;
+  bool disposed = false;
+
+  @override
+  bool get isForeground => _isForeground;
+
+  @override
+  Stream<bool> get changes => _changes.stream;
+
+  void setForeground({required bool value}) {
+    if (value == _isForeground) return;
+    _isForeground = value;
+    _changes.add(value);
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    unawaited(_changes.close());
+  }
+}
 
 AppNotification _notification({String id = 'n1', bool isRead = false}) =>
     AppNotification(
@@ -19,17 +52,34 @@ AppNotification _notification({String id = 'n1', bool isRead = false}) =>
       createdAt: DateTime.utc(2026, 7, 20),
     );
 
+Task<DefaultPaginator<AppNotification>> _page(List<AppNotification> data) =>
+    Task.success(
+      DefaultPaginator<AppNotification>(
+        hasMore: false,
+        data: data,
+        total: data.length,
+      ),
+    );
+
 void main() {
   late _MockNotificationRepository repo;
+  late AuthStateNotifier auth;
+  late _FakeForeground foreground;
 
   setUp(() {
     repo = _MockNotificationRepository();
+    auth = AuthStateNotifier()..setState(const AuthState.authenticated());
+    foreground = _FakeForeground();
     when(
       () => repo.getUnreadCount(),
     ).thenAnswer((_) async => const Task<int>.success(0));
   });
 
-  NotificationsCubit build() => NotificationsCubit(repository: repo);
+  NotificationsCubit build() => NotificationsCubit(
+    repository: repo,
+    authNotifier: auth,
+    foreground: foreground,
+  );
 
   test('конструктор сразу грузит счётчик непрочитанных', () async {
     when(
@@ -40,6 +90,7 @@ void main() {
     await cubit.loadUnreadCount();
 
     expect(cubit.state.unreadCount, 3);
+    await cubit.close();
   });
 
   test('сбой счётчика не роняет состояние — остаётся прежним', () async {
@@ -52,24 +103,20 @@ void main() {
     await cubit.loadUnreadCount();
 
     expect(cubit.state.unreadCount, 0);
+    await cubit.close();
   });
 
   test('loadFeed успех → лента заполнена', () async {
-    when(() => repo.getNotifications()).thenAnswer(
-      (_) async => Task.success(
-        DefaultPaginator<AppNotification>(
-          hasMore: false,
-          data: [_notification()],
-          total: 1,
-        ),
-      ),
-    );
+    when(
+      () => repo.getNotifications(),
+    ).thenAnswer((_) async => _page([_notification()]));
 
     final cubit = build();
     await cubit.loadFeed();
 
     expect(cubit.state.feed.status, FeatureStatus.success);
     expect(cubit.state.feed.data, hasLength(1));
+    await cubit.close();
   });
 
   test(
@@ -78,15 +125,9 @@ void main() {
       when(
         () => repo.getUnreadCount(),
       ).thenAnswer((_) async => const Task<int>.success(1));
-      when(() => repo.getNotifications()).thenAnswer(
-        (_) async => Task.success(
-          DefaultPaginator<AppNotification>(
-            hasMore: false,
-            data: [_notification()],
-            total: 1,
-          ),
-        ),
-      );
+      when(
+        () => repo.getNotifications(),
+      ).thenAnswer((_) async => _page([_notification()]));
       when(
         () => repo.markRead('n1'),
       ).thenAnswer((_) async => Task.success(_notification(isRead: true)));
@@ -101,42 +142,29 @@ void main() {
       expect(cubit.state.feed.data.single.isRead, isTrue);
       expect(cubit.state.unreadCount, 0);
       verify(() => repo.markRead('n1')).called(1);
+      await cubit.close();
     },
   );
 
   test(
     'markRead на уже прочитанном элементе — не дёргает репозиторий повторно',
     () async {
-      when(() => repo.getNotifications()).thenAnswer(
-        (_) async => Task.success(
-          DefaultPaginator<AppNotification>(
-            hasMore: false,
-            data: [_notification(isRead: true)],
-            total: 1,
-          ),
-        ),
-      );
+      when(
+        () => repo.getNotifications(),
+      ).thenAnswer((_) async => _page([_notification(isRead: true)]));
 
       final cubit = build();
       await cubit.loadFeed();
       await cubit.markRead('n1');
 
       verifyNever(() => repo.markRead(any()));
+      await cubit.close();
     },
   );
 
   test('markAllRead успех → счётчик обнулён, все элементы прочитаны', () async {
     when(() => repo.getNotifications()).thenAnswer(
-      (_) async => Task.success(
-        DefaultPaginator<AppNotification>(
-          hasMore: false,
-          data: [
-            _notification(),
-            _notification(id: 'n2'),
-          ],
-          total: 2,
-        ),
-      ),
+      (_) async => _page([_notification(), _notification(id: 'n2')]),
     );
     when(
       () => repo.markAllRead(),
@@ -149,5 +177,231 @@ void main() {
     expect(cubit.state.unreadCount, 0);
     expect(cubit.state.feed.data.every((n) => n.isRead), isTrue);
     expect(cubit.state.markingAllRead, isFalse);
+    await cubit.close();
+  });
+
+  // checklist_notifications/mobile.md, «Тесты → Кубит».
+  group('автообновление счётчика', () {
+    const interval = NotificationsCubit.defaultPollInterval;
+
+    test('на переднем плане — сразу и затем раз в 60 с', () {
+      fakeAsync((async) {
+        final cubit = build();
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+
+        async.elapse(interval - const Duration(seconds: 1));
+        verifyNever(() => repo.getUnreadCount());
+
+        async.elapse(const Duration(seconds: 1));
+        verify(() => repo.getUnreadCount()).called(1);
+
+        async.elapse(interval * 2);
+        verify(() => repo.getUnreadCount()).called(2);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('стартовал в фоне — не опрашивает', () {
+      fakeAsync((async) {
+        foreground = _FakeForeground(isForeground: false);
+        final cubit = build();
+        async.elapse(interval * 5);
+
+        verifyNever(() => repo.getUnreadCount());
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('уход в фон останавливает таймер, возврат — немедленное '
+        'обновление и снова раз в 60 с', () {
+      fakeAsync((async) {
+        final cubit = build();
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+
+        foreground.setForeground(value: false);
+        async.elapse(interval * 5);
+        verifyNever(() => repo.getUnreadCount());
+
+        foreground.setForeground(value: true);
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+
+        async.elapse(interval);
+        verify(() => repo.getUnreadCount()).called(1);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('ошибка опроса не сбрасывает счётчик', () {
+      fakeAsync((async) {
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) async => const Task<int>.success(5));
+        final cubit = build();
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 5);
+
+        when(() => repo.getUnreadCount()).thenAnswer(
+          (_) async => const Task<int>.failure(
+            ApiException.server(message: 'Ошибка', code: 'INTERNAL_ERROR'),
+          ),
+        );
+        async.elapse(interval);
+        verify(() => repo.getUnreadCount()).called(2);
+        expect(cubit.state.unreadCount, 5);
+
+        when(() => repo.getUnreadCount()).thenAnswer(
+          (_) async =>
+              const Task<int>.failure(ApiException.network(message: 'сеть')),
+        );
+        async.elapse(interval);
+        expect(cubit.state.unreadCount, 5);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('новое значение с сервера подхватывается тиком опроса', () {
+      fakeAsync((async) {
+        final cubit = build();
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 0);
+
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) async => const Task<int>.success(2));
+        async.elapse(interval);
+        expect(cubit.state.unreadCount, 2);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('без авторизации не опрашивает; вход — сразу загрузка; выход — '
+        'стоп и сброс состояния', () {
+      fakeAsync((async) {
+        auth.setState(const AuthState.unauthenticated());
+        final cubit = build();
+        async.elapse(interval * 3);
+        verifyNever(() => repo.getUnreadCount());
+
+        when(
+          () => repo.getUnreadCount(),
+        ).thenAnswer((_) async => const Task<int>.success(4));
+        auth.setState(const AuthState.authenticated());
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+        expect(cubit.state.unreadCount, 4);
+
+        auth.setState(const AuthState.unauthenticated());
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 0);
+        async.elapse(interval * 3);
+        verifyNever(() => repo.getUnreadCount());
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('ответ опроса, ушедшего до «прочитать все», не возвращает '
+        'старый счётчик', () {
+      fakeAsync((async) {
+        final pending = Completer<Task<int>>();
+        when(() => repo.getUnreadCount()).thenAnswer((_) => pending.future);
+        when(
+          () => repo.markAllRead(),
+        ).thenAnswer((_) async => const Task<int>.success(3));
+
+        final cubit = build();
+        async.flushMicrotasks();
+
+        unawaited(cubit.markAllRead());
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 0);
+
+        pending.complete(const Task<int>.success(3));
+        async.flushMicrotasks();
+        expect(cubit.state.unreadCount, 0);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('лента обновляется при возврате, только пока открыта', () {
+      fakeAsync((async) {
+        when(
+          () => repo.getNotifications(
+            limit: any(named: 'limit'),
+            offset: any(named: 'offset'),
+          ),
+        ).thenAnswer((_) async => _page([_notification()]));
+
+        final cubit = build();
+        unawaited(cubit.openFeed());
+        async.flushMicrotasks();
+        verify(
+          () => repo.getNotifications(limit: any(named: 'limit')),
+        ).called(1);
+
+        foreground.setForeground(value: false);
+        async.flushMicrotasks();
+        foreground.setForeground(value: true);
+        async.flushMicrotasks();
+        verify(
+          () => repo.getNotifications(limit: any(named: 'limit')),
+        ).called(1);
+
+        // Периодический тик ленту не трогает — только счётчик.
+        async.elapse(interval);
+        verifyNever(
+          () => repo.getNotifications(
+            limit: any(named: 'limit'),
+            offset: any(named: 'offset'),
+          ),
+        );
+
+        cubit.closeFeed();
+        foreground.setForeground(value: false);
+        async.flushMicrotasks();
+        foreground.setForeground(value: true);
+        async.flushMicrotasks();
+        verifyNever(
+          () => repo.getNotifications(
+            limit: any(named: 'limit'),
+            offset: any(named: 'offset'),
+          ),
+        );
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('close останавливает опрос и освобождает источник', () {
+      fakeAsync((async) {
+        final cubit = build();
+        async.flushMicrotasks();
+        verify(() => repo.getUnreadCount()).called(1);
+
+        unawaited(cubit.close());
+        async
+          ..flushMicrotasks()
+          ..elapse(interval * 3);
+
+        verifyNever(() => repo.getUnreadCount());
+        expect(foreground.disposed, isTrue);
+      });
+    });
   });
 }

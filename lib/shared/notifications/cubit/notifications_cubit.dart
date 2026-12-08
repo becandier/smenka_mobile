@@ -196,8 +196,10 @@ class NotificationsCubit extends Cubit<NotificationsState>
   Future<void> close() async {
     _stopPolling();
     _authNotifier.removeListener(_onAuthChanged);
-    await _foregroundSubscription?.cancel();
+    // Источник освобождается синхронно, до первого await: отписка от
+    // платформы не должна зависеть от того, когда досчитается cancel.
     _foreground.dispose();
+    await _foregroundSubscription?.cancel();
     return super.close();
   }
 }
