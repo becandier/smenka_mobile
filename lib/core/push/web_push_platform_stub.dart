@@ -38,6 +38,12 @@ class WebPushPlatform implements WebPushPlatformApi {
   Future<void> deleteToken() async {}
 
   @override
+  Future<void> unsubscribePush() async {}
+
+  @override
+  Stream<void> get online => const Stream<void>.empty();
+
+  @override
   Future<void> closeNotifications() async {}
 
   @override

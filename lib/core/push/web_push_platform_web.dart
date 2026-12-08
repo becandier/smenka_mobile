@@ -104,17 +104,37 @@ class WebPushPlatform implements WebPushPlatformApi {
   Future<void> deleteToken() => FirebaseMessaging.instance.deleteToken();
 
   @override
-  Future<void> closeNotifications() async {
-    final navigator = web.window.navigator;
-    if (!navigator.has('serviceWorker')) return;
-    final registration = await navigator.serviceWorker
-        .getRegistration(_pushScope)
+  Future<void> unsubscribePush() async {
+    final registration = await _pushRegistration();
+    if (registration == null) return;
+    final subscription = await registration.pushManager
+        .getSubscription()
         .toDart;
+    if (subscription == null) return;
+    await subscription.unsubscribe().toDart;
+  }
+
+  @override
+  Stream<void> get online => web.EventStreamProviders.onlineEvent
+      .forTarget(web.window)
+      .map<void>((_) {});
+
+  @override
+  Future<void> closeNotifications() async {
+    final registration = await _pushRegistration();
     if (registration == null) return;
     final shown = await registration.getNotifications().toDart;
     for (final notification in shown.toDart) {
       notification.close();
     }
+  }
+
+  /// Регистрация service worker push; `null` — его ещё нет (push в этом
+  /// браузере не включали) или нет поддержки service worker.
+  Future<web.ServiceWorkerRegistration?> _pushRegistration() async {
+    final navigator = web.window.navigator;
+    if (!navigator.has('serviceWorker')) return null;
+    return navigator.serviceWorker.getRegistration(_pushScope).toDart;
   }
 
   @override

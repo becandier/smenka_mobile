@@ -628,9 +628,110 @@ void main() {
         expect(storage.deviceId, 'device-1');
         expect(storage.deviceUserId, _userA);
         expect(storage.isRevokePending, isTrue);
+        // Подписка браузера снята напрямую: доставка прекращается без сети.
+        expect(platform.unsubscribePushCalls, 1);
         await cubit.close();
       },
     );
+
+    test('deleteToken не ответил при выходе (таймаут) → пометка, подписка '
+        'снята напрямую', () async {
+      const timeout = Duration(milliseconds: 30);
+      final cubit = build(browserTimeout: timeout);
+      await settle();
+      final gate = platform.deleteTokenGate = Completer<void>();
+      addTearDown(gate.complete);
+
+      endBrowserSession();
+      await Future<void>.delayed(timeout * 3);
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, 'device-1');
+      expect(storage.deviceUserId, _userA);
+      expect(storage.isRevokePending, isTrue);
+      expect(platform.unsubscribePushCalls, 1);
+      // Блокировка освобождена.
+      expect(await platform.runExclusive(() async => 'free'), 'free');
+      await cubit.close();
+    });
+
+    test('deleteToken удался → прямой отписки нет', () async {
+      final cubit = build();
+      await settle();
+
+      endBrowserSession();
+      await settle();
+
+      expect(platform.deleteTokenCalls, 1);
+      expect(platform.unsubscribePushCalls, 0);
+      expect(storage.isRevokePending, isFalse);
+      await cubit.close();
+    });
+
+    group('вкладка без входа повторяет отписку', () {
+      Future<PushCubit> openSignedOutOffline() async {
+        await storage.saveDevice(
+          id: 'device-1',
+          token: 'fcm-0',
+          userId: _userA,
+        );
+        await storage.markRevokePending();
+        platform.deleteTokenError = Exception('offline');
+        authNotifier.setState(const AuthState.unauthenticated());
+        final cubit = build();
+        await settle();
+        expect(platform.deleteTokenCalls, 1);
+        expect(storage.isRevokePending, isTrue);
+        platform.deleteTokenError = null;
+        return cubit;
+      }
+
+      test('возврат во вкладку (iOS PWA из фона) → отписка', () async {
+        final cubit = await openSignedOutOffline();
+
+        foreground
+          ..setForeground(value: false)
+          ..setForeground(value: true);
+        await settle();
+
+        expect(platform.deleteTokenCalls, 2);
+        expect(storage.hasDevice, isFalse);
+        expect(storage.isRevokePending, isFalse);
+        await cubit.close();
+      });
+
+      test('событие online → отписка', () async {
+        final cubit = await openSignedOutOffline();
+
+        platform.goOnline();
+        await settle();
+
+        expect(platform.deleteTokenCalls, 2);
+        expect(storage.hasDevice, isFalse);
+        expect(storage.isRevokePending, isFalse);
+        await cubit.close();
+      });
+
+      test('устройство вошедшего в другой вкладке не трогается', () async {
+        final cubit = await openSignedOutOffline();
+        await storage.saveDevice(
+          id: 'device-b',
+          token: 'fcm-b',
+          userId: _userB,
+        );
+        sharedUserId = _userB;
+
+        platform.goOnline();
+        foreground
+          ..setForeground(value: false)
+          ..setForeground(value: true);
+        await settle();
+
+        expect(platform.deleteTokenCalls, 1);
+        expect(storage.deviceId, 'device-b');
+        await cubit.close();
+      });
+    });
 
     test('запуск без сессии → повтор отписки, запись стёрта', () async {
       await storage.saveDevice(id: 'device-1', token: 'fcm-0', userId: _userA);

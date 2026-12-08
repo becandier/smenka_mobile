@@ -72,6 +72,24 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
 
   int closeNotificationsCalls = 0;
 
+  int unsubscribePushCalls = 0;
+  Exception? unsubscribePushError;
+
+  @override
+  Future<void> unsubscribePush() async {
+    unsubscribePushCalls++;
+    final error = unsubscribePushError;
+    if (error != null) throw error;
+  }
+
+  final StreamController<void> _online = StreamController<void>.broadcast();
+
+  /// Событие `online` окна.
+  void goOnline() => _online.add(null);
+
+  @override
+  Stream<void> get online => _online.stream;
+
   @override
   Future<void> closeNotifications() async => closeNotificationsCalls++;
 
@@ -128,5 +146,8 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
   void start() {}
 
   @override
-  Future<void> dispose() => _events.close();
+  Future<void> dispose() async {
+    await _events.close();
+    await _online.close();
+  }
 }

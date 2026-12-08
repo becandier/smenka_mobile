@@ -38,8 +38,19 @@ abstract interface class WebPushPlatformApi {
   /// удалось (нет разрешения, FCM недоступен, сбой service worker).
   Future<String> getToken({required String vapidKey});
 
-  /// Отписывает браузер от FCM.
+  /// Отписывает браузер от FCM: удаляет токен на сервере FCM, затем снимает
+  /// подписку браузера. Без сети бросает, и подписка остаётся живой.
   Future<void> deleteToken();
+
+  /// Снимает подписку браузера на push напрямую
+  /// (`PushSubscription.unsubscribe()` у service worker push), без запроса
+  /// к FCM: работает без сети и сразу прекращает доставку. Токен FCM
+  /// остаётся у SDK — его удалит следующий [deleteToken], а [getToken] при
+  /// новой подписке удалит его сам и выдаст новый.
+  Future<void> unsubscribePush();
+
+  /// Браузер снова в сети (событие `online` окна).
+  Stream<void> get online;
 
   /// Закрывает уже показанные уведомления push (шторка): после конца сессии
   /// в них не должно оставаться чужого содержимого.

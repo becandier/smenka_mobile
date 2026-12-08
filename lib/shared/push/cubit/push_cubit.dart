@@ -95,6 +95,7 @@ class PushCubit extends Cubit<PushState> {
   StreamSubscription<bool>? _foregroundSubscription;
   StreamSubscription<WebPushEvent>? _eventsSubscription;
   StreamSubscription<String?>? _sessionEndedSubscription;
+  StreamSubscription<void>? _onlineSubscription;
 
   /// Номер последнего запроса открыть уведомление.
   int _openSequence = 0;
@@ -140,6 +141,7 @@ class PushCubit extends Cubit<PushState> {
     _sessionEndedSubscription = _authRepository.sessionEnded.listen(
       _onSessionEnded,
     );
+    _onlineSubscription = _platform.online.listen((_) => _retryRevoke());
 
     final source = foreground ?? createAppForegroundSource();
     _foreground = source;
@@ -150,11 +152,19 @@ class PushCubit extends Cubit<PushState> {
     if (_wasAuthenticated) {
       _userId = _authRepository.currentUserId;
       _startBootstrap();
-    } else if (_authNotifier.state is AuthStateUnauthenticated) {
-      // Сессии в браузере нет, а устройство осталось: она закончилась без
-      // приложения или отписка не удалась (повтор).
-      unawaited(_forgetDevice(null));
+    } else {
+      _retryRevoke();
     }
+  }
+
+  /// Вкладка без входа: если в браузере осталось устройство (сессия
+  /// закончилась без приложения или отписка не удалась без сети) —
+  /// отписываем. Запуск, возврат во вкладку и событие `online`: на iOS PWA
+  /// при возврате из фона кубит не создаётся заново, а без повтора браузер
+  /// на экране входа показывал бы push вышедшего.
+  void _retryRevoke() {
+    if (isClosed || _authNotifier.state is! AuthStateUnauthenticated) return;
+    unawaited(_forgetDevice(null));
   }
 
   bool _isStale(int session) => isClosed || session != _session;
@@ -241,10 +251,12 @@ class PushCubit extends Cubit<PushState> {
   /// `UNREGISTERED` при первой отправке. Следующий вход зарегистрирует
   /// устройство с новым токеном.
   ///
-  /// Запись стирается только после успешного `deleteToken`: без сети она
-  /// остаётся с владельцем и пометкой «нужна отписка», и отписку повторят
-  /// запуск без сессии ([_init]) и вход ([_bootstrap]). Иначе браузер без
-  /// входа или под другим пользователем показывал бы push вышедшего.
+  /// Запись стирается только после успешного `deleteToken`. Без сети SDK
+  /// бросает до снятия подписки (firebase-js-sdk 12.14:
+  /// `revokeRegistrationInternal` → `requestDeleteToken`), поэтому подписку
+  /// браузера снимаем напрямую — доставка прекращается сразу. Запись
+  /// остаётся с владельцем и пометкой «нужна отписка»: токен в FCM удалит
+  /// повтор — вкладка без входа ([_retryRevoke]) и вход ([_bootstrap]).
   ///
   /// Под блокировкой регистрации: устройство, записанное за другим
   /// пользователем, не трогаем.
@@ -267,9 +279,10 @@ class PushCubit extends Cubit<PushState> {
         }
         if (await _deleteToken()) {
           await _storage.clearDevice();
-        } else {
-          await _storage.markRevokePending();
+          return;
         }
+        await _storage.markRevokePending();
+        await _unsubscribePush();
       });
     } on Object {
       // Хранилище или блокировка недоступны — запись осталась, отписку
@@ -346,9 +359,14 @@ class PushCubit extends Cubit<PushState> {
   }
 
   /// Возврат во вкладку: разрешение могли выдать в настройках браузера —
-  /// тогда регистрируем устройство сразу.
+  /// тогда регистрируем устройство сразу. Без входа — повтор отписки
+  /// ([_retryRevoke]).
   void _onForegroundChanged(bool isForeground) {
-    if (!isForeground || isClosed || !_authNotifier.isAuthenticated) return;
+    if (!isForeground || isClosed) return;
+    if (!_authNotifier.isAuthenticated) {
+      _retryRevoke();
+      return;
+    }
     // Конфиг не загрузился (сеть на старте) — пробуем снова: без него нет ни
     // регистрации, ни плашки, ни переключателя.
     if (state.serverEnabled == null) {
@@ -459,6 +477,15 @@ class PushCubit extends Cubit<PushState> {
       emit(state.copyWith(isRegistered: false, isDisabledByUser: true));
     }
     return null;
+  }
+
+  /// Подписка браузера снимается без FCM (см. [_forgetDevice]).
+  Future<void> _unsubscribePush() async {
+    try {
+      await _platform.unsubscribePush().timeout(_browserTimeout);
+    } on Object {
+      // Подписка осталась: снимет повтор `deleteToken`.
+    }
   }
 
   /// `deleteToken()` не дольше [_browserTimeout]; `true` — браузер отписан.
@@ -608,6 +635,7 @@ class PushCubit extends Cubit<PushState> {
     await _foregroundSubscription?.cancel();
     await _eventsSubscription?.cancel();
     await _sessionEndedSubscription?.cancel();
+    await _onlineSubscription?.cancel();
     return super.close();
   }
 }
