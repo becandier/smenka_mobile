@@ -380,6 +380,368 @@ void main() {
     });
   });
 
+  group('плашка', () {
+    final now = DateTime.utc(2026, 12, 9, 12);
+
+    PushCubit buildAt(DateTime moment) => PushCubit(
+      repository: repository,
+      storage: storage,
+      authNotifier: authNotifier,
+      platform: platform,
+      foreground: foreground,
+      now: () => moment,
+    );
+
+    test('разрешение не запрашивалось → «Включите уведомления»', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      final cubit = buildAt(now);
+      await settle();
+
+      expect(cubit.state.banner, PushBanner.enable);
+      await cubit.close();
+    });
+
+    test('разрешение уже есть или запрещено → плашки нет', () async {
+      for (final permission in [
+        WebPushPermission.granted,
+        WebPushPermission.denied,
+      ]) {
+        platform.permission = permission;
+        final cubit = buildAt(now);
+        await settle();
+
+        expect(cubit.state.banner, PushBanner.none, reason: '$permission');
+        await cubit.close();
+      }
+    });
+
+    test('браузер не поддерживает push → плашки нет', () async {
+      platform
+        ..permission = WebPushPermission.notDetermined
+        ..supported = false;
+      final cubit = buildAt(now);
+      await settle();
+
+      expect(cubit.state.banner, PushBanner.none);
+      await cubit.close();
+    });
+
+    test(
+      'сервер выключил push или конфиг не загрузился → плашки нет',
+      () async {
+        platform.permission = WebPushPermission.notDetermined;
+        for (final config in <Task<PushConfig>>[
+          const Task.success(PushConfig(enabled: false)),
+          const Task.failure(ApiException.network(message: 'offline')),
+        ]) {
+          when(() => repository.getConfig()).thenAnswer((_) async => config);
+          final cubit = buildAt(now);
+          await settle();
+
+          expect(cubit.state.banner, PushBanner.none);
+          await cubit.close();
+        }
+      },
+    );
+
+    test('без входа плашки нет', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      authNotifier.setState(const AuthState.unauthenticated());
+      final cubit = buildAt(now);
+      await settle();
+
+      expect(cubit.state.banner, PushBanner.none);
+      await cubit.close();
+    });
+
+    test('«Не сейчас» скрывает на 7 дней, потом плашка возвращается', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      final cubit = buildAt(now);
+      await settle();
+
+      await cubit.snoozeBanner();
+
+      expect(cubit.state.banner, PushBanner.none);
+      expect(storage.bannerSnoozedUntil, now.add(const Duration(days: 7)));
+      await cubit.close();
+
+      final sixDaysLater = buildAt(now.add(const Duration(days: 6)));
+      await settle();
+      expect(sixDaysLater.state.banner, PushBanner.none);
+      await sixDaysLater.close();
+
+      final weekLater = buildAt(now.add(const Duration(days: 7)));
+      await settle();
+      expect(weekLater.state.banner, PushBanner.enable);
+      await weekLater.close();
+    });
+
+    test(
+      'iPhone в обычной вкладке Safari → «Установите на экран „Домой“»',
+      () async {
+        platform
+          ..isIos = true
+          ..isStandalone = false
+          // Safari вне установленного приложения push не поддерживает.
+          ..supported = false
+          ..permission = WebPushPermission.unsupported;
+        final cubit = buildAt(now);
+        await settle();
+
+        expect(cubit.state.banner, PushBanner.install);
+        await cubit.snoozeBanner();
+        expect(cubit.state.banner, PushBanner.none);
+        await cubit.close();
+      },
+    );
+
+    test('iPhone, установленное приложение → обычная плашка', () async {
+      platform
+        ..isIos = true
+        ..isStandalone = true
+        ..permission = WebPushPermission.notDetermined;
+      final cubit = buildAt(now);
+      await settle();
+
+      expect(cubit.state.banner, PushBanner.enable);
+      await cubit.close();
+    });
+
+    test('«Включить» → системный запрос и регистрация', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      final cubit = buildAt(now);
+      await settle();
+
+      final error = await cubit.enable();
+
+      expect(error, isNull);
+      expect(platform.requestPermissionCalls, 1);
+      expect(cubit.state.permission, WebPushPermission.granted);
+      expect(cubit.state.isRegistered, isTrue);
+      expect(cubit.state.banner, PushBanner.none);
+      expect(cubit.state.toggle, PushToggle.on);
+      expect(cubit.state.isBusy, isFalse);
+      await cubit.close();
+    });
+
+    test('запрос разрешения уходит синхронно, до первого await', () async {
+      platform.permission = WebPushPermission.notDetermined;
+      final cubit = buildAt(now);
+      await settle();
+
+      final pending = cubit.enable();
+      // Ни одного шага event loop после вызова: так ведёт себя обработчик
+      // нажатия, внутри которого iOS разрешает запрос.
+      expect(platform.requestPermissionCalls, 1);
+      await pending;
+      await cubit.close();
+    });
+
+    test('отказ в системном запросе → без регистрации и без ошибки', () async {
+      platform
+        ..permission = WebPushPermission.notDetermined
+        ..permissionAnswer = WebPushPermission.denied;
+      final cubit = buildAt(now);
+      await settle();
+
+      final error = await cubit.enable();
+
+      expect(error, isNull);
+      expect(platform.getTokenCalls, 0);
+      expect(cubit.state.banner, PushBanner.none);
+      expect(cubit.state.toggle, PushToggle.blocked);
+      await cubit.close();
+    });
+  });
+
+  group('переключатель', () {
+    test('состояния: включён, выключен, запрещён, скрыт', () async {
+      final cubit = build();
+      await settle();
+      expect(cubit.state.toggle, PushToggle.on);
+      await cubit.close();
+
+      platform.permission = WebPushPermission.notDetermined;
+      final notAsked = build();
+      await settle();
+      expect(notAsked.state.toggle, PushToggle.off);
+      await notAsked.close();
+
+      platform.permission = WebPushPermission.denied;
+      final denied = build();
+      await settle();
+      expect(denied.state.toggle, PushToggle.blocked);
+      await denied.close();
+
+      platform
+        ..permission = WebPushPermission.granted
+        ..supported = false;
+      final unsupported = build();
+      await settle();
+      expect(unsupported.state.toggle, PushToggle.hidden);
+      await unsupported.close();
+
+      platform.supported = true;
+      when(
+        () => repository.getConfig(),
+      ).thenAnswer((_) async => const Task.success(PushConfig(enabled: false)));
+      final serverOff = build();
+      await settle();
+      expect(serverOff.state.toggle, PushToggle.hidden);
+      await serverOff.close();
+    });
+
+    test('выключение: DELETE, deleteToken, флаг — и без регистрации при '
+        'следующем запуске', () async {
+      when(
+        () => repository.deleteDevice(any()),
+      ).thenAnswer((_) async => const Task<void>.success(null));
+      final cubit = build();
+      await settle();
+
+      final error = await cubit.disable();
+
+      expect(error, isNull);
+      verify(() => repository.deleteDevice('device-1')).called(1);
+      expect(platform.deleteTokenCalls, 1);
+      expect(storage.deviceId, isNull);
+      expect(storage.token, isNull);
+      expect(storage.isDisabledByUser, isTrue);
+      expect(cubit.state.toggle, PushToggle.off);
+      await cubit.close();
+
+      final restarted = build();
+      await settle();
+      expect(platform.getTokenCalls, 1);
+      expect(restarted.state.toggle, PushToggle.off);
+      await restarted.close();
+    });
+
+    test(
+      'устройство уже удалено на сервере (404) → выключение успешно',
+      () async {
+        when(() => repository.deleteDevice(any())).thenAnswer(
+          (_) async => const Task<void>.failure(
+            ApiException.server(
+              message: 'Not found',
+              code: PushCubit.deviceNotFoundCode,
+            ),
+          ),
+        );
+        final cubit = build();
+        await settle();
+
+        expect(await cubit.disable(), isNull);
+        expect(storage.isDisabledByUser, isTrue);
+        expect(cubit.state.toggle, PushToggle.off);
+        await cubit.close();
+      },
+    );
+
+    test(
+      'ошибка сети при выключении → остаётся включённым, ошибка с кодом',
+      () async {
+        when(() => repository.deleteDevice(any())).thenAnswer(
+          (_) async => const Task<void>.failure(
+            ApiException.network(message: 'offline', code: 'NETWORK_ERROR'),
+          ),
+        );
+        final cubit = build();
+        await settle();
+
+        final error = await cubit.disable();
+
+        expect(error?.code, 'NETWORK_ERROR');
+        expect(platform.deleteTokenCalls, 0);
+        expect(storage.deviceId, 'device-1');
+        expect(storage.isDisabledByUser, isFalse);
+        expect(cubit.state.toggle, PushToggle.on);
+        expect(cubit.state.isBusy, isFalse);
+        await cubit.close();
+      },
+    );
+
+    test('включение после выключения снимает флаг и регистрирует', () async {
+      await storage.setDisabledByUser(disabled: true);
+      final cubit = build();
+      await settle();
+      expect(cubit.state.toggle, PushToggle.off);
+
+      final error = await cubit.enable();
+
+      expect(error, isNull);
+      // Разрешение уже есть — системный запрос не нужен.
+      expect(platform.requestPermissionCalls, 0);
+      expect(storage.isDisabledByUser, isFalse);
+      expect(cubit.state.toggle, PushToggle.on);
+      await cubit.close();
+    });
+
+    test(
+      'ошибка регистрации при включении → выключен, ошибка с кодом',
+      () async {
+        await storage.setDisabledByUser(disabled: true);
+        when(
+          () => repository.registerDevice(
+            token: any(named: 'token'),
+            platform: any(named: 'platform'),
+            userAgent: any(named: 'userAgent'),
+          ),
+        ).thenAnswer(
+          (_) async => const Task.failure(
+            ApiException.server(message: 'Bad Gateway', code: 'INTERNAL_ERROR'),
+          ),
+        );
+        final cubit = build();
+        await settle();
+
+        final error = await cubit.enable();
+
+        expect(error?.code, 'INTERNAL_ERROR');
+        expect(cubit.state.toggle, PushToggle.off);
+        await cubit.close();
+      },
+    );
+
+    test('FCM не выдал токен → PUSH_TOKEN_FAILED', () async {
+      platform
+        ..permission = WebPushPermission.notDetermined
+        ..tokenError = Exception('messaging/failed-service-worker');
+      final cubit = build();
+      await settle();
+
+      final error = await cubit.enable();
+
+      expect(error?.code, PushCubit.tokenFailedCode);
+      expect(cubit.state.toggle, PushToggle.off);
+      await cubit.close();
+    });
+
+    test(
+      'выключение ждёт идущую регистрацию и удаляет её устройство',
+      () async {
+        when(
+          () => repository.deleteDevice(any()),
+        ).thenAnswer((_) async => const Task<void>.success(null));
+        platform.tokenGate = Completer<void>();
+        // Устройство сохранено прошлым запуском, регистрация обновляет его.
+        await storage.saveDevice(id: 'device-1', token: 'fcm-token-0');
+        final cubit = build();
+        await settle();
+        expect(cubit.state.toggle, PushToggle.on);
+
+        final disabling = cubit.disable();
+        platform.tokenGate?.complete();
+        await disabling;
+
+        expect(storage.deviceId, isNull);
+        expect(storage.isDisabledByUser, isTrue);
+        expect(cubit.state.toggle, PushToggle.off);
+        await cubit.close();
+      },
+    );
+  });
+
   test('close освобождает источник переднего плана', () async {
     final cubit = build();
     await settle();

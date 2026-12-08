@@ -1,10 +1,8 @@
 import 'dart:async';
 
-import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:smenka_mobile/core/router/app_modals.dart';
-import 'package:smenka_mobile/core/router/app_router.dart';
 import 'package:smenka_mobile/core/theme/colors/app_colors.dart.dart';
 import 'package:smenka_mobile/l10n/error_localization.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
@@ -15,8 +13,13 @@ import 'package:smenka_mobile/shared/push/_push.dart';
 /// „Домой“». Когда показывать, решает `PushState.banner`; виджет читает
 /// глобальный [PushCubit] (см. `lib/shared/push/`) и своего провайдера не
 /// требует. Вне web и без условий показа — пустое место.
+///
+/// Переход к инструкции установки передаёт экран ([onShowInstallGuide]):
+/// виджет не зависит от роутера и проверяется тестом на Dart VM.
 class PushPermissionBanner extends StatelessWidget {
-  const PushPermissionBanner({super.key});
+  const PushPermissionBanner({required this.onShowInstallGuide, super.key});
+
+  final VoidCallback onShowInstallGuide;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +41,7 @@ class PushPermissionBanner extends StatelessWidget {
         icon: Icons.install_mobile_outlined,
         text: l10n.pushBannerInstallText,
         actionLabel: l10n.pushBannerInstallAction,
-        onAction: () => context.router.root.push(const PwaInstallRoute()),
+        onAction: onShowInstallGuide,
       ),
     };
   }

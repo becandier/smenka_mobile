@@ -181,7 +181,10 @@ class _ShiftTrackerViewState extends State<_ShiftTrackerView>
                   if (state.isOffline) const _OfflineBanner(),
                   // web_push: «Включите уведомления» / «Установите на экран
                   // „Домой“»; вне web и без условий показа — пусто.
-                  const PushPermissionBanner(),
+                  PushPermissionBanner(
+                    onShowInstallGuide: () =>
+                        context.router.root.push(const PwaInstallRoute()),
+                  ),
                   Expanded(
                     child: RefreshIndicator.adaptive(
                       onRefresh: () =>
