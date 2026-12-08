@@ -35,6 +35,7 @@ void main() {
   final ry = testJwt('user-y', 'r1');
 
   late Map<String, String> localStorage;
+  late _MockSecureStorage secure;
   late _MockAuthDataSource dataSource;
   late AuthTokenStorage tokens;
   late AuthStateNotifier authNotifier;
@@ -45,7 +46,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     localStorage = {_accessKey: x1, _refreshKey: r1};
-    final secure = _MockSecureStorage();
+    secure = _MockSecureStorage();
     when(() => secure.read(key: any(named: 'key'))).thenAnswer(
       (inv) async => localStorage[inv.namedArguments[#key] as String],
     );
@@ -183,6 +184,37 @@ void main() {
       expect(tokens.hasTokens, isFalse);
       expect(localStorage, {_accessKey: y1, _refreshKey: ry});
       expect(await repository.sharedSessionUserId(), 'user-y');
+    });
+
+    test('в другой вкладке другой пользователь дописывает пару (access '
+        'записан, refresh ещё нет) → false, вкладка выходит', () async {
+      localStorage
+        ..[_accessKey] = y1
+        ..remove(_refreshKey);
+
+      expect(await repository.confirmSession(), isFalse);
+      expect(authNotifier.isAuthenticated, isFalse);
+      expect(localStorage, {_accessKey: y1});
+    });
+
+    test('та же сессия дописывает ротацию (access записан, refresh ещё '
+        'нет) → true', () async {
+      localStorage
+        ..[_accessKey] = x2
+        ..remove(_refreshKey);
+
+      expect(await repository.confirmSession(), isTrue);
+      expect(authNotifier.isAuthenticated, isTrue);
+    });
+
+    test('хранилище не прочиталось → false без выхода', () async {
+      when(
+        () => secure.read(key: any(named: 'key')),
+      ).thenThrow(Exception('storage'));
+
+      expect(await repository.confirmSession(), isFalse);
+      expect(authNotifier.isAuthenticated, isTrue);
+      expect(tokens.hasTokens, isTrue);
     });
 
     test('в другой вкладке вышли → false, вкладка выходит', () async {

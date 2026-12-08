@@ -58,9 +58,24 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
     final reload = await _tokenStorage.reload();
     // Пока читали, сессию сменили выход или вход этой вкладки.
     if (_tokenStorage.sessionGeneration != generation) return false;
-    if (reload != TokenReloadResult.foreignSession && _tokenStorage.hasTokens) {
-      return true;
+    var live =
+        reload != TokenReloadResult.foreignSession && _tokenStorage.hasTokens;
+    if (live && reload == TokenReloadResult.keptCache) {
+      // Кэш вкладки не сверился: в хранилище может лежать недописанная пара
+      // другого пользователя (access уже записан, refresh ещё нет). Сверяем
+      // пользователя напрямую.
+      final String? storedUserId;
+      try {
+        storedUserId = await _tokenStorage.readStoredSubject();
+      } on Object {
+        // Подтвердить нельзя, но и выходить из-за разового сбоя хранилища
+        // не стоит.
+        return false;
+      }
+      if (_tokenStorage.sessionGeneration != generation) return false;
+      live = storedUserId != null && storedUserId == currentUserId;
     }
+    if (live) return true;
     // Не clearTokens: общее хранилище — уже чужое или пустое.
     _tokenStorage.forgetSession();
     _authNotifier.setState(const AuthState.unauthenticated());
