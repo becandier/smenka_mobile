@@ -18,15 +18,27 @@ import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 /// общем `localStorage`, а у каждой вкладки свой кэш [AuthTokenStorage].
 /// Вкладка A ротирует refresh R1→R2, сервер отзывает R1; вкладка B с R1 в
 /// памяти получила бы 401 на refresh и разлогинила бы все вкладки
-/// (`clearTokens` чистит общее хранилище). Поэтому перед refresh и перед
-/// разлогином пара перечитывается из хранилища ([AuthTokenStorage.reload]):
-/// если её уже обновили, запрос повторяется с сохранённым access без
-/// ротации и без выхода.
+/// (`clearTokens` чистит общее хранилище). Поэтому перед refresh, перед
+/// разлогином и перед сохранением новой пары пара перечитывается из
+/// хранилища ([AuthTokenStorage.reload]):
+/// - пару уже обновили для того же пользователя — запрос повторяется с ней;
+///   если и её access отклонён (истёк, пока лежал в хранилище), — один
+///   refresh её refresh-токеном;
+/// - в хранилище пара другого пользователя (выход и вход под другим
+///   аккаунтом в другой вкладке; пользователь — `sub` JWT) — запрос не
+///   повторяется, вкладка переходит в unauthenticated без `clearTokens`:
+///   общее хранилище принадлежит той вкладке.
 ///
-/// Выход — только при окончательном отказе сервера в refresh (401
-/// `INVALID_TOKEN`). Сеть, таймаут, 5xx (502 от Caddy на автодеплое), 429 —
-/// временный сбой: токены не трогаем, исходный запрос завершается этой
-/// ошибкой, следующий попробует снова.
+/// Сессия вкладки ([AuthTokenStorage.sessionGeneration]) запоминается в
+/// каждом запросе: ответ запроса, ушедшего до выхода или входа, ни на что не
+/// влияет. Если выход или вход случились, пока шёл refresh, полученная пара
+/// не сохраняется (иначе вышедшая сессия воскресла бы в хранилище), а её
+/// refresh отзывается.
+///
+/// Не больше одного refresh на запрос. Выход — только при окончательном
+/// отказе сервера в refresh (401 `INVALID_TOKEN`). Сеть, таймаут, 5xx (502
+/// от Caddy на автодеплое), 429 — временный сбой: токены не трогаем,
+/// исходный запрос завершается этой ошибкой, следующий попробует снова.
 ///
 /// Refresh и повтор идут через отдельные экземпляры `Dio` без этого
 /// интерсептора. `QueuedInterceptor` обрабатывает ошибки строго по одной:
@@ -83,12 +95,16 @@ class AuthInterceptor extends QueuedInterceptor {
         ..httpClientAdapter = _dio.httpClientAdapter
         ..interceptors.add(ApiResponseInterceptor()));
 
+  static const _retriedKey = '_retried';
+  static const _sessionKey = '_authSession';
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final token = _tokenStorage.accessToken;
     if (token != null) {
       options.headers['Authorization'] = 'Bearer $token';
     }
+    options.extra[_sessionKey] = _tokenStorage.sessionGeneration;
     handler.next(options);
   }
 
@@ -102,26 +118,68 @@ class AuthInterceptor extends QueuedInterceptor {
       return handler.next(err);
     }
 
+    final options = err.requestOptions;
     // Не пытаемся обновить токен для auth-эндпоинтов (избегаем зацикливания)
-    if (err.requestOptions.path.contains('/auth/')) {
+    if (options.path.contains('/auth/')) {
       return handler.next(err);
     }
 
     // Не повторяем уже повторённый запрос
-    if (err.requestOptions.extra['_retried'] == true) {
+    if (options.extra[_retriedKey] == true) {
+      return handler.next(err);
+    }
+
+    // Тело-поток второй раз не прочитать — повтор невозможен.
+    if (options.data is Stream) {
+      return handler.next(err);
+    }
+
+    final generation = _tokenStorage.sessionGeneration;
+    // Запрос ушёл до выхода или входа в этой вкладке: его сессии больше нет.
+    if (options.extra[_sessionKey] case final int sent
+        when sent != generation) {
+      return handler.next(err);
+    }
+
+    // Запрос ушёл без токена: сессии у вкладки не было, повторять не с чем.
+    final usedAccessToken = _bearerToken(options);
+    if (usedAccessToken == null) {
       return handler.next(err);
     }
 
     // Пара могла обновиться, пока запрос был в пути: другой вкладкой или
-    // предыдущим 401 из очереди этой вкладки. Тогда refresh не нужен —
+    // предыдущим 401 из очереди этой вкладки. Тогда сначала повтор с ней —
     // старый refresh-токен сервер уже отозвал.
-    final usedAccessToken = _bearerToken(err.requestOptions);
-    await _tokenStorage.reload();
+    if (!await _syncWithStorage(generation)) {
+      return handler.next(err);
+    }
     final storedAccessToken = _tokenStorage.accessToken;
     if (storedAccessToken != null && storedAccessToken != usedAccessToken) {
-      return _retry(err, handler, storedAccessToken);
+      try {
+        return handler.resolve(await _fetchAgain(options, storedAccessToken));
+      } on DioException catch (retryError) {
+        // Сбой повтора — ошибка самого запроса, а не авторизации.
+        if (retryError.response?.statusCode != 401) {
+          return handler.next(retryError);
+        }
+      }
+      // Access из хранилища тоже отклонён (истёк, пока там лежал): один
+      // refresh её refresh-токеном.
+      if (_tokenStorage.sessionGeneration != generation) {
+        return handler.next(err);
+      }
     }
 
+    return _refreshAndRetry(err, handler, generation);
+  }
+
+  /// Ротирует пару refresh-токеном из кэша и повторяет запрос с новой.
+  Future<void> _refreshAndRetry(
+    DioException err,
+    ErrorInterceptorHandler handler,
+    int generation,
+  ) async {
+    final options = err.requestOptions;
     final refreshToken = _tokenStorage.refreshToken;
     if (refreshToken == null) {
       await _handleAuthFailure();
@@ -136,14 +194,14 @@ class AuthInterceptor extends QueuedInterceptor {
         // Временный сбой refresh: токены на месте, исходный запрос
         // завершается сетевой/серверной ошибкой refresh, а не 401 — иначе
         // UI принял бы её за потерю авторизации.
-        return handler.next(
-          refreshError.copyWith(requestOptions: err.requestOptions),
-        );
+        return handler.next(refreshError.copyWith(requestOptions: options));
       }
       // Refresh отклонён. Прежде чем разлогинивать (а `clearTokens` на web
       // разлогинит все вкладки), сверяемся: возможно, другая вкладка
       // ротировала пару между нашим чтением и запросом.
-      await _tokenStorage.reload();
+      if (!await _syncWithStorage(generation)) {
+        return handler.next(err);
+      }
       final latestAccessToken = _tokenStorage.accessToken;
       if (_tokenStorage.refreshToken != refreshToken &&
           latestAccessToken != null) {
@@ -155,11 +213,30 @@ class AuthInterceptor extends QueuedInterceptor {
       // 200 без пары токенов — сбой сервера, а не отказ: без выхода.
       return handler.next(
         DioException(
-          requestOptions: err.requestOptions,
+          requestOptions: options,
           error: invalidResponse,
           message: 'Invalid refresh response',
         ),
       );
+    }
+
+    // Пока шёл refresh, сессия могла закончиться: выход или вход в этой
+    // вкладке, вход под другим пользователем в другой. Сохранить пару —
+    // воскресить вышедшую сессию, поэтому её refresh отзываем.
+    if (!await _syncWithStorage(generation)) {
+      await _revoke(tokens.$2);
+      return handler.next(err);
+    }
+    if (_tokenStorage.refreshToken != refreshToken) {
+      await _revoke(tokens.$2);
+      final latestAccessToken = _tokenStorage.accessToken;
+      if (latestAccessToken == null) {
+        // Другая вкладка вышла, пока шёл refresh.
+        await _handleAuthFailure();
+        return handler.next(err);
+      }
+      // Другая вкладка того же пользователя сменила пару — берём её.
+      return _retry(err, handler, latestAccessToken);
     }
 
     try {
@@ -168,12 +245,28 @@ class AuthInterceptor extends QueuedInterceptor {
         refreshToken: tokens.$2,
       );
     } catch (_) {
-      // Кэш уже держит новую пару (saveTokens пишет его первым), не
-      // записалось только хранилище. Старый refresh сервер уже отозвал —
-      // продолжаем сессию с новой парой, а не роняем `onError`: исключение
-      // из него оставило бы очередь QueuedInterceptor без завершения.
+      // Кэш уже держит новую пару, не записалось только хранилище, и до
+      // следующей записи кэш — источник правды (см. AuthTokenStorage.reload).
+      // Старый refresh сервер уже отозвал — продолжаем сессию с новой парой,
+      // а не роняем `onError`: исключение из него оставило бы очередь
+      // QueuedInterceptor без завершения.
     }
     return _retry(err, handler, tokens.$1);
+  }
+
+  /// Сверяет кэш с общим хранилищем. `false` — запрос надо завершить
+  /// исходной ошибкой: сессию вкладки сменили выход или вход, либо в
+  /// хранилище сессия другого пользователя (тогда вкладка её забывает).
+  Future<bool> _syncWithStorage(int generation) async {
+    final result = await _tokenStorage.reload();
+    if (_tokenStorage.sessionGeneration != generation) return false;
+    if (result == TokenReloadResult.foreignSession) {
+      // Не `clearTokens`: общее хранилище принадлежит другой вкладке.
+      _tokenStorage.forgetSession();
+      _authNotifier.setState(const AuthState.unauthenticated());
+      return false;
+    }
+    return true;
   }
 
   /// Окончательный отказ сервера в refresh: refresh-токен невалиден, истёк
@@ -196,15 +289,36 @@ class AuthInterceptor extends QueuedInterceptor {
     ErrorInterceptorHandler handler,
     String accessToken,
   ) async {
-    final options = err.requestOptions;
-    options.headers['Authorization'] = 'Bearer $accessToken';
-    options.extra['_retried'] = true;
     try {
-      final response = await _retryDio.fetch<dynamic>(options);
-      handler.resolve(response);
+      handler.resolve(await _fetchAgain(err.requestOptions, accessToken));
     } on DioException catch (retryError) {
       handler.next(retryError);
     }
+  }
+
+  /// Отправляет запрос ещё раз с [accessToken] через [_retryDio].
+  Future<Response<dynamic>> _fetchAgain(
+    RequestOptions options,
+    String accessToken,
+  ) {
+    options.headers['Authorization'] = 'Bearer $accessToken';
+    options.extra[_retriedKey] = true;
+    // Отправленная FormData уже finalized: второй раз её не отправить.
+    if (options.data case final FormData form) {
+      options.data = form.clone();
+    }
+    return _retryDio.fetch<dynamic>(options);
+  }
+
+  /// Отзывает refresh-токен пары, которую не стали сохранять. Сбой не
+  /// важен: пара нигде не сохранена, а refresh истечёт сам.
+  Future<void> _revoke(String refreshToken) async {
+    try {
+      await _refreshDio.post<dynamic>(
+        '/auth/logout',
+        data: {'refresh_token': refreshToken},
+      );
+    } catch (_) {}
   }
 
   /// Access-токен, с которым ушёл запрос (см. [onRequest]).

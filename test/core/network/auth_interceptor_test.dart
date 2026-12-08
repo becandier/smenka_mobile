@@ -8,6 +8,8 @@ import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/auth_state_notifier.dart';
 import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 
+import '../../support/test_jwt.dart';
+
 class _MockTokenStorage extends Mock implements AuthTokenStorage {}
 
 class _MockAuthNotifier extends Mock implements AuthStateNotifier {}
@@ -110,7 +112,10 @@ void main() {
 
   setUp(() {
     storage = _MockTokenStorage();
-    when(() => storage.reload()).thenAnswer((_) async {});
+    when(
+      () => storage.reload(),
+    ).thenAnswer((_) async => TokenReloadResult.synced);
+    when(() => storage.sessionGeneration).thenReturn(0);
     notifier = _MockAuthNotifier();
     dio = _MockDio();
     retryDio = _MockDio();
@@ -134,6 +139,8 @@ void main() {
       interceptor.onRequest(options, handler);
 
       expect(options.headers['Authorization'], 'Bearer TOK');
+      // Сессия вкладки на момент отправки — см. «запрос ушёл до выхода».
+      expect(options.extra['_authSession'], 0);
       verify(() => handler.next(options)).called(1);
     });
 
@@ -190,7 +197,7 @@ void main() {
     test('401 без refresh → очистка токенов + unauthenticated', () async {
       when(() => storage.refreshToken).thenReturn(null);
       when(() => storage.clearTokens()).thenAnswer((_) async {});
-      final err = _dioError('/shifts', statusCode: 401);
+      final err = _dioError('/shifts', statusCode: 401, accessToken: 'A1');
       final handler = _MockErrorHandler();
 
       await interceptor.onError(err, handler);
@@ -212,6 +219,7 @@ void main() {
         refreshDio: refreshDio,
       );
 
+      when(() => storage.accessToken).thenReturn('oldA');
       when(() => storage.refreshToken).thenReturn('oldRefresh');
       when(
         () => storage.saveTokens(
@@ -239,7 +247,7 @@ void main() {
         ),
       );
 
-      final err = _dioError('/shifts', statusCode: 401);
+      final err = _dioError('/shifts', statusCode: 401, accessToken: 'oldA');
       final handler = _MockErrorHandler();
 
       await refreshInterceptor.onError(err, handler);
@@ -264,6 +272,10 @@ void main() {
   // каждой вкладки свой. Вкладки — настоящие AuthTokenStorage поверх общего
   // хранилища.
   group('несколько вкладок web', () {
+    // Access-токены — JWT: пару другой вкладки интерсептор берёт, только
+    // если `sub` совпадает.
+    final a1 = testJwt('user-x', '1');
+    final a2 = testJwt('user-x', '2');
     late Map<String, String> localStorage;
     late _MockDio refreshDio;
 
@@ -296,7 +308,7 @@ void main() {
 
     setUp(() {
       SharedPreferences.setMockInitialValues({});
-      localStorage = {_accessKey: 'A1', _refreshKey: 'R1'};
+      localStorage = {_accessKey: a1, _refreshKey: 'R1'};
       refreshDio = _MockDio();
       stubRetrySucceeds();
     });
@@ -306,14 +318,14 @@ void main() {
       final tabA = await openTab();
       final tabB = await openTab();
       // Вкладка A ротировала пару, сервер отозвал R1; у B в памяти A1/R1.
-      await tabA.saveTokens(accessToken: 'A2', refreshToken: 'R2');
+      await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
 
       final handler = _MockErrorHandler();
       await interceptorFor(tabB).onError(
         _dioError(
           '/notifications/unread-count',
           statusCode: 401,
-          accessToken: 'A1',
+          accessToken: a1,
         ),
         handler,
       );
@@ -327,10 +339,10 @@ void main() {
       final retried =
           verify(() => retryDio.fetch<dynamic>(captureAny())).captured.single
               as RequestOptions;
-      expect(retried.headers['Authorization'], 'Bearer A2');
+      expect(retried.headers['Authorization'], 'Bearer $a2');
       verify(() => handler.resolve(any())).called(1);
       verifyNever(() => notifier.setState(any()));
-      expect(localStorage, {_accessKey: 'A2', _refreshKey: 'R2'});
+      expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
       expect(tabB.refreshToken, 'R2');
     });
 
@@ -343,7 +355,7 @@ void main() {
         ),
       ).thenThrow(_refreshRejected());
 
-      final err = _dioError('/shifts', statusCode: 401, accessToken: 'A1');
+      final err = _dioError('/shifts', statusCode: 401, accessToken: a1);
       final handler = _MockErrorHandler();
       await interceptorFor(tabB).onError(err, handler);
 
@@ -372,23 +384,23 @@ void main() {
         ),
       ).thenAnswer((_) async {
         // Вкладка A успела первой: R1 отозван, наш refresh получает 401.
-        await tabA.saveTokens(accessToken: 'A2', refreshToken: 'R2');
+        await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
         throw _refreshRejected();
       });
 
       final handler = _MockErrorHandler();
       await interceptorFor(tabB).onError(
-        _dioError('/shifts', statusCode: 401, accessToken: 'A1'),
+        _dioError('/shifts', statusCode: 401, accessToken: a1),
         handler,
       );
 
       final retried =
           verify(() => retryDio.fetch<dynamic>(captureAny())).captured.single
               as RequestOptions;
-      expect(retried.headers['Authorization'], 'Bearer A2');
+      expect(retried.headers['Authorization'], 'Bearer $a2');
       verify(() => handler.resolve(any())).called(1);
       verifyNever(() => notifier.setState(any()));
-      expect(localStorage, {_accessKey: 'A2', _refreshKey: 'R2'});
+      expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
     });
 
     test('очередь 401 в одной вкладке → одна ротация, остальные повторяются '
@@ -399,13 +411,13 @@ void main() {
           '/auth/refresh',
           data: any(named: 'data'),
         ),
-      ).thenAnswer((_) async => _refreshResponse('A2', 'R2'));
+      ).thenAnswer((_) async => _refreshResponse(a2, 'R2'));
       final interceptor = interceptorFor(tab);
 
       // QueuedInterceptor отдаёт ошибки по одной — как здесь.
       for (final path in ['/shifts', '/notifications/unread-count']) {
         await interceptor.onError(
-          _dioError(path, statusCode: 401, accessToken: 'A1'),
+          _dioError(path, statusCode: 401, accessToken: a1),
           _MockErrorHandler(),
         );
       }
@@ -421,8 +433,8 @@ void main() {
         () => retryDio.fetch<dynamic>(captureAny()),
       ).captured.cast<RequestOptions>();
       expect(retried.map((o) => o.headers['Authorization']), [
-        'Bearer A2',
-        'Bearer A2',
+        'Bearer $a2',
+        'Bearer $a2',
       ]);
       verifyNever(() => notifier.setState(any()));
     });
@@ -432,20 +444,118 @@ void main() {
       () async {
         final tabA = await openTab();
         final tabB = await openTab();
-        await tabA.saveTokens(accessToken: 'A2', refreshToken: 'R2');
+        await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
         final retryError = _dioError('/shifts', statusCode: 500);
         when(() => retryDio.fetch<dynamic>(any())).thenThrow(retryError);
 
         final handler = _MockErrorHandler();
         await interceptorFor(tabB).onError(
-          _dioError('/shifts', statusCode: 401, accessToken: 'A1'),
+          _dioError('/shifts', statusCode: 401, accessToken: a1),
           handler,
         );
 
         verify(() => handler.next(retryError)).called(1);
         verifyNever(() => notifier.setState(any()));
-        expect(localStorage, {_accessKey: 'A2', _refreshKey: 'R2'});
+        expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
       },
     );
+
+    // Ревью авторизации, п.1 (S4): вкладка B вышла и вошла под Y — в общем
+    // хранилище пара Y. Повтор запроса X с токеном Y выполнил бы действие X
+    // от имени Y.
+    test('другая вкладка вошла под другим пользователем → без повтора и '
+        'refresh, вкладка выходит, хранилище не тронуто', () async {
+      final tabA = await openTab();
+      final y1 = testJwt('user-y', '1');
+      localStorage
+        ..[_accessKey] = y1
+        ..[_refreshKey] = 'RY';
+
+      final err = _dioError('/shifts/start', statusCode: 401, accessToken: a1);
+      final handler = _MockErrorHandler();
+      await interceptorFor(tabA).onError(err, handler);
+
+      verify(() => handler.next(err)).called(1);
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
+      verifyNever(
+        () => refreshDio.post<Map<String, dynamic>>(
+          any(),
+          data: any(named: 'data'),
+        ),
+      );
+      verify(
+        () => notifier.setState(const AuthState.unauthenticated()),
+      ).called(1);
+      // Сессия Y другой вкладки цела, вкладка A свою забыла.
+      expect(localStorage, {_accessKey: y1, _refreshKey: 'RY'});
+      expect(tabA.hasTokens, isFalse);
+    });
+
+    test('нечитаемый токен в хранилище считается чужим', () async {
+      final tabA = await openTab();
+      localStorage[_accessKey] = 'opaque';
+
+      final err = _dioError('/shifts', statusCode: 401, accessToken: a1);
+      final handler = _MockErrorHandler();
+      await interceptorFor(tabA).onError(err, handler);
+
+      verify(() => handler.next(err)).called(1);
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
+      verify(
+        () => notifier.setState(const AuthState.unauthenticated()),
+      ).called(1);
+    });
+
+    test('запрос ушёл до выхода и входа в этой вкладке → ни повтора, ни '
+        'выхода', () async {
+      final tab = await openTab();
+      final sentInSession = tab.sessionGeneration;
+      await tab.clearTokens();
+      await tab.beginSession(accessToken: a2, refreshToken: 'R2');
+
+      final err = _dioError(
+        '/shifts',
+        statusCode: 401,
+        accessToken: a1,
+        extra: {'_authSession': sentInSession},
+      );
+      final handler = _MockErrorHandler();
+      await interceptorFor(tab).onError(err, handler);
+
+      verify(() => handler.next(err)).called(1);
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
+      verifyNever(() => notifier.setState(any()));
+      expect(tab.accessToken, a2);
+    });
+
+    test('запрос без токена → без повтора и без смены состояния', () async {
+      final tab = await openTab();
+
+      final err = _dioError('/shifts', statusCode: 401);
+      final handler = _MockErrorHandler();
+      await interceptorFor(tab).onError(err, handler);
+
+      verify(() => handler.next(err)).called(1);
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
+      verifyNever(() => notifier.setState(any()));
+    });
+
+    test('тело-поток не повторяется: исходная ошибка, без refresh', () async {
+      final tab = await openTab();
+      final err = _dioError('/files', statusCode: 401, accessToken: a1);
+      err.requestOptions.data = Stream<List<int>>.value([1, 2, 3]);
+
+      final handler = _MockErrorHandler();
+      await interceptorFor(tab).onError(err, handler);
+
+      verify(() => handler.next(err)).called(1);
+      verifyNever(
+        () => refreshDio.post<Map<String, dynamic>>(
+          any(),
+          data: any(named: 'data'),
+        ),
+      );
+      verifyNever(() => retryDio.fetch<dynamic>(any()));
+    });
   });
 }

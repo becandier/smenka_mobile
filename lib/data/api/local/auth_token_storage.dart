@@ -1,5 +1,21 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:smenka_mobile/core/utils/jwt_subject.dart';
+
+/// Итог [AuthTokenStorage.reload].
+enum TokenReloadResult {
+  /// Кэш совпадает с хранилищем: пара та же, её ротировала другая вкладка
+  /// того же пользователя или хранилище пусто (выход в другой вкладке).
+  synced,
+
+  /// Кэш оставлен как есть: хранилище не прочитать, оно отстаёт от кэша
+  /// (пара этой вкладки не записалась) или кэш сменился, пока шло чтение.
+  keptCache,
+
+  /// В хранилище сессия другого пользователя (или токен без читаемого
+  /// `sub`): кэш не тронут, решение — за вызывающей стороной.
+  foreignSession,
+}
 
 /// Безопасное хранение токенов авторизации.
 ///
@@ -32,9 +48,23 @@ class AuthTokenStorage {
   String? _refreshToken;
   bool _initialized = false;
 
-  /// Перенос legacy-токенов в secure storage не удался (см. [init]): пара
-  /// живёт только в кэше, перечитывать её из secure storage нельзя.
-  bool _legacyFallback = false;
+  /// Хранилище отстаёт от кэша: перенос legacy-токенов (см. [init]) или
+  /// запись пары не удались. Перечитывать хранилище нельзя до следующей
+  /// успешной записи — [reload] откатил бы кэш на пару, refresh которой
+  /// сервер уже отозвал.
+  bool _storageBehind = false;
+
+  /// Растёт при каждом изменении кэша этой вкладкой: [reload] не
+  /// перезаписывает кэш, если тот сменился, пока шло чтение.
+  int _cacheVersion = 0;
+
+  int _sessionGeneration = 0;
+
+  /// Поколение сессии вкладки: растёт при входе ([beginSession]), выходе
+  /// ([clearTokens]) и сбросе чужой сессии ([forgetSession]), но не при
+  /// ротации ([saveTokens]). `AuthInterceptor` сверяет его, чтобы запрос или
+  /// refresh прежней сессии не повлиял на новую.
+  int get sessionGeneration => _sessionGeneration;
 
   /// Access token из кэша или null
   String? get accessToken => _accessToken;
@@ -95,7 +125,7 @@ class AuthTokenStorage {
       // миграции при следующем старте.
       _accessToken = legacyAccess;
       _refreshToken = legacyRefresh;
-      _legacyFallback = true;
+      _storageBehind = true;
     }
   }
 
@@ -103,45 +133,102 @@ class AuthTokenStorage {
   ///
   /// На web secure storage — общий для всех вкладок `localStorage`, а кэш у
   /// каждой вкладки свой. Другая вкладка могла уже ротировать refresh-токен
-  /// (сервер отзывает старый) или выйти из аккаунта — `AuthInterceptor`
-  /// сверяется с хранилищем перед refresh и перед разлогином. На native
-  /// хранилище у приложения одно, перечитывание ничего не меняет.
+  /// (сервер отзывает старый), выйти из аккаунта или войти под другим
+  /// пользователем — `AuthInterceptor` и выход сверяются с хранилищем. На
+  /// native хранилище у приложения одно, перечитывание ничего не меняет.
+  ///
+  /// Пару другого пользователя ([TokenReloadResult.foreignSession]) в кэш не
+  /// берёт: пользователь определяется по `sub` access-токена (см.
+  /// [jwtSubject]), нечитаемый токен считается чужим. Вкладка без сессии
+  /// чужую пару тоже не подхватывает.
   ///
   /// Никогда не бросает: сбой чтения оставляет кэш как есть.
-  Future<void> reload() async {
-    if (_legacyFallback) return;
+  Future<TokenReloadResult> reload() async {
+    if (_storageBehind) return TokenReloadResult.keptCache;
+    final version = _cacheVersion;
+    final String? accessToken;
+    final String? refreshToken;
     try {
-      final accessToken = await _secureStorage.read(key: _accessTokenKey);
-      final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
-      _accessToken = accessToken;
-      _refreshToken = refreshToken;
+      accessToken = await _secureStorage.read(key: _accessTokenKey);
+      refreshToken = await _secureStorage.read(key: _refreshTokenKey);
     } catch (_) {
-      // Кэш остаётся прежним: лучше повторить запрос со старой парой, чем
-      // разлогинить из-за разового отказа хранилища.
+      // Лучше повторить запрос со старой парой, чем разлогинить из-за
+      // разового отказа хранилища.
+      return TokenReloadResult.keptCache;
     }
+    if (_storageBehind || version != _cacheVersion) {
+      return TokenReloadResult.keptCache;
+    }
+    if (accessToken != null &&
+        accessToken != _accessToken &&
+        !_sameUser(accessToken, _accessToken)) {
+      return TokenReloadResult.foreignSession;
+    }
+    _accessToken = accessToken;
+    _refreshToken = refreshToken;
+    return TokenReloadResult.synced;
   }
 
-  /// Сохранить пару токенов (write-through: кэш + secure storage)
+  static bool _sameUser(String accessToken, String? otherAccessToken) {
+    if (otherAccessToken == null) return false;
+    final subject = jwtSubject(accessToken);
+    return subject != null && subject == jwtSubject(otherAccessToken);
+  }
+
+  /// Вход: новая сессия вкладки. В отличие от [saveTokens] (ротация той же
+  /// сессии) сдвигает [sessionGeneration].
+  Future<void> beginSession({
+    required String accessToken,
+    required String refreshToken,
+  }) {
+    _sessionGeneration++;
+    return saveTokens(accessToken: accessToken, refreshToken: refreshToken);
+  }
+
+  /// Сохранить пару токенов (write-through: кэш + secure storage).
+  ///
+  /// Если запись не удалась, кэш остаётся источником правды до следующей
+  /// успешной записи (см. [reload]); исключение пробрасывается.
   Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
   }) async {
+    _cacheVersion++;
     _accessToken = accessToken;
     _refreshToken = refreshToken;
+    _storageBehind = true;
     await _secureStorage.write(key: _accessTokenKey, value: accessToken);
     await _secureStorage.write(key: _refreshTokenKey, value: refreshToken);
     // Пара записана в secure storage — дальше источник правды он.
-    _legacyFallback = false;
+    _storageBehind = false;
   }
 
-  /// Очистить токены (кэш + secure storage)
+  /// Выход: очистить токены (кэш + secure storage) и сдвинуть
+  /// [sessionGeneration].
   Future<void> clearTokens() async {
+    _sessionGeneration++;
+    _cacheVersion++;
     _accessToken = null;
     _refreshToken = null;
+    // Пока пара не удалена, хранилище держит вышедшую сессию — [reload] не
+    // должен вернуть её в кэш.
+    _storageBehind = true;
     await _secureStorage.delete(key: _accessTokenKey);
     await _secureStorage.delete(key: _refreshTokenKey);
+    _storageBehind = false;
     // Защитно: на случай, если очистка случилась до миграции.
     await _removeLegacyTokens();
+  }
+
+  /// Забыть сессию только в этой вкладке: кэш пуст, общее хранилище не
+  /// тронуто — в нём сессия другого пользователя из другой вкладки
+  /// ([TokenReloadResult.foreignSession]), стирать её нельзя.
+  void forgetSession() {
+    _sessionGeneration++;
+    _cacheVersion++;
+    _accessToken = null;
+    _refreshToken = null;
+    _storageBehind = false;
   }
 
   Future<void> _removeLegacyTokens() async {
