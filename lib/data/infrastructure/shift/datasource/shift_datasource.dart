@@ -86,6 +86,7 @@ class ShiftDataSource {
     String? workScheduleId,
     String? geoFallbackPhotoId,
     String? geoFallbackReason,
+    bool personalConfirmed = false,
   }) async {
     final data = <String, dynamic>{};
     if (organizationId != null) data['organization_id'] = organizationId;
@@ -99,6 +100,10 @@ class ShiftDataSource {
     if (geoFallbackReason != null) {
       data['geo_fallback_reason'] = geoFallbackReason;
     }
+    // Поле уходит только как явное `true` (shift_personal_guard, B1):
+    // обычный старт и старт по фото его не содержат вовсе. Старый сервер
+    // незнакомое поле игнорирует.
+    if (personalConfirmed) data['personal_confirmed'] = true;
 
     final response = await _dio.post<Map<String, dynamic>>(
       '/shifts/start',

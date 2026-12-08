@@ -41,6 +41,13 @@ abstract class ShiftRepository {
   /// когда координат нет и точка выбрана вручную; [geoFallbackReason] — код
   /// фактически полученного `GeoFailure`. Вместе с координатами бэк вернёт
   /// 422 `VALIDATION_ERROR`: фото не обходит проверку «вне зоны».
+  ///
+  /// [personalConfirmed] — явное подтверждение персональной смены
+  /// (`shift_personal_guard`): `true` передаёт только «Всё равно
+  /// персональную» в модалке подтверждения. Без него сервер отклоняет
+  /// персональный старт участника организации кодом 409
+  /// `PERSONAL_SHIFT_NOT_CONFIRMED`. Обычный старт и старт по фото флаг не
+  /// передают.
   Future<Task<Shift>> startShift({
     String? organizationId,
     double? latitude,
@@ -49,6 +56,7 @@ abstract class ShiftRepository {
     String? workScheduleId,
     String? geoFallbackPhotoId,
     String? geoFallbackReason,
+    bool personalConfirmed = false,
   });
 
   Future<Task<Shift>> pauseShift(String shiftId);

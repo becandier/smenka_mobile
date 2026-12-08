@@ -64,4 +64,39 @@ void main() {
       },
     );
   });
+
+  group('ShiftRepositoryImpl.startShift (shift_personal_guard)', () {
+    late _MockShiftDataSource dataSource;
+    late ShiftRepositoryImpl repository;
+
+    setUp(() {
+      dataSource = _MockShiftDataSource();
+      repository = ShiftRepositoryImpl(dataSource: dataSource);
+      when(
+        () => dataSource.startShift(
+          organizationId: any(named: 'organizationId'),
+          personalConfirmed: any(named: 'personalConfirmed'),
+        ),
+      ).thenAnswer((_) async => ShiftDto.fromJson(_shiftJson()));
+    });
+
+    test('personalConfirmed пробрасывается в datasource', () async {
+      await repository.startShift(personalConfirmed: true);
+
+      verify(() => dataSource.startShift(personalConfirmed: true)).called(1);
+    });
+
+    test('без флага уходит personalConfirmed: false', () async {
+      await repository.startShift(organizationId: 'org1');
+
+      verify(
+        () => dataSource.startShift(
+          organizationId: 'org1',
+          // Явно: обычный старт уходит без подтверждения персональной смены.
+          // ignore: avoid_redundant_argument_values
+          personalConfirmed: false,
+        ),
+      ).called(1);
+    });
+  });
 }
