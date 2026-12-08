@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -538,6 +539,38 @@ void main() {
       await cubit.close();
     });
 
+    test('close() отменяет таймер повтора', () {
+      fakeAsync((async) {
+        answerRegistrations([offline]);
+        final cubit = build(retryDelays: delays);
+        async.flushMicrotasks();
+        expect(registrations(), 1);
+        expect(async.nonPeriodicTimerCount, 1);
+
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+
+        expect(async.nonPeriodicTimerCount, 0);
+      });
+    });
+
+    test('disable() отменяет таймер повтора', () {
+      fakeAsync((async) {
+        answerRegistrations([offline]);
+        final cubit = build(retryDelays: delays);
+        async.flushMicrotasks();
+        expect(async.nonPeriodicTimerCount, 1);
+
+        unawaited(cubit.disable());
+        async.flushMicrotasks();
+
+        expect(cubit.state.isDisabledByUser, isTrue);
+        expect(async.nonPeriodicTimerCount, 0);
+        unawaited(cubit.close());
+        async.flushMicrotasks();
+      });
+    });
+
     test('выход отменяет повтор', () async {
       answerRegistrations([offline]);
       final cubit = build(retryDelays: delays);
@@ -809,6 +842,27 @@ void main() {
       expect(error, isNull);
       expect(cubit.state.toggle, PushToggle.off);
       expect(cubit.state.isBusy, isFalse);
+      await cubit.close();
+    });
+
+    test('блокировку держит другая вкладка → PUSH_BUSY, выключение не '
+        'выполнится и позже', () async {
+      final cubit = build(browserTimeout: timeout);
+      await settle();
+      final held = Completer<void>();
+      final holder = platform.runExclusive(() => held.future);
+
+      final error = await cubit.disable();
+
+      expect(error?.code, PushCubit.busyCode);
+      expect(cubit.state.isBusy, isFalse);
+      held.complete();
+      await holder;
+      await settle();
+      verifyNever(() => repository.deleteDevice(any()));
+      expect(storage.deviceId, 'device-1');
+      expect(storage.isDisabledFor(_userA), isFalse);
+      expect(cubit.state.isDisabledByUser, isFalse);
       await cubit.close();
     });
 

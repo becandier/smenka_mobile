@@ -47,7 +47,8 @@ class PushCubit extends Cubit<PushState> {
   /// [defaultBrowserTimeout]).
   static const tokenFailedCode = 'PUSH_TOKEN_FAILED';
 
-  /// Клиентский код ошибки: выключение не дождалось идущей регистрации.
+  /// Клиентский код ошибки: выключение не дождалось идущей регистрации или
+  /// блокировки push.
   static const busyCode = 'PUSH_BUSY';
 
   /// Сколько ждём браузер (`getToken`, `deleteToken`) и идущую регистрацию
@@ -439,18 +440,49 @@ class PushCubit extends Cubit<PushState> {
         final finished = await running
             .then((_) => true)
             .timeout(_browserTimeout, onTimeout: () => false);
-        if (!finished) {
-          return const ApiException.server(
-            message: 'Регистрация push не завершилась',
-            code: busyCode,
-          );
-        }
+        if (!finished) return _busy;
       }
       if (_isStale(session)) return null;
-      return await _platform.runExclusive(() => _disableExclusive(session));
+      return await _runExclusiveOrBusy(() => _disableExclusive(session));
     } finally {
       if (!isClosed) emit(state.copyWith(isBusy: false));
     }
+  }
+
+  static const _busy = ApiException.server(
+    message: 'Push занят другой операцией',
+    code: busyCode,
+  );
+
+  /// [action] под блокировкой push, если её удалось получить за
+  /// [_browserTimeout]; иначе [_busy], и [action] уже не выполнится. Каждый
+  /// держатель блокировки ограничен таймаутами, но очередь из нескольких
+  /// вкладок может ждать дольше, а переключатель не должен висеть.
+  Future<ApiException?> _runExclusiveOrBusy(
+    Future<ApiException?> Function() action,
+  ) async {
+    final acquired = Completer<void>();
+    var abandoned = false;
+    final result = _platform.runExclusive(() async {
+      if (abandoned) return null;
+      acquired.complete();
+      return action();
+    });
+    final started =
+        await Future.any([
+          acquired.future.then((_) => true),
+          result.then((_) => true),
+        ]).timeout(
+          _browserTimeout,
+          onTimeout: () {
+            if (acquired.isCompleted) return true;
+            abandoned = true;
+            return false;
+          },
+        );
+    if (started) return result;
+    result.ignore();
+    return _busy;
   }
 
   Future<ApiException?> _disableExclusive(int session) async {

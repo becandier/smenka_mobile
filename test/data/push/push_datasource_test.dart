@@ -88,6 +88,9 @@ void main() {
         expect((body['user_agent'] as String).length, 512);
         expect(device?.id, 'device-1');
         expect(device?.createdAt, DateTime.utc(2026, 12, 8, 10));
+        // Под блокировкой push: запрос целиком не дольше 20 с.
+        expect(request.connectTimeout, const Duration(seconds: 10));
+        expect(request.receiveTimeout, const Duration(seconds: 10));
       },
     );
 
@@ -110,8 +113,11 @@ void main() {
 
       await PushDataSource(dio: _dio(adapter)).deleteDevice('device-1');
 
-      expect(adapter.requests.single.method, 'DELETE');
-      expect(adapter.requests.single.path, '/push/devices/device-1');
+      final request = adapter.requests.single;
+      expect(request.method, 'DELETE');
+      expect(request.path, '/push/devices/device-1');
+      expect(request.connectTimeout, const Duration(seconds: 10));
+      expect(request.receiveTimeout, const Duration(seconds: 10));
     });
   });
 

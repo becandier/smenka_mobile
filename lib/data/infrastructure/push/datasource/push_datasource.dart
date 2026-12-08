@@ -14,6 +14,17 @@ class PushDataSource {
   /// здесь, чтобы длинная строка не упёрлась в валидацию.
   static const _userAgentMaxLength = 512;
 
+  /// `POST` и `DELETE` устройства идут под блокировкой push, общей для всех
+  /// вкладок (`PushCubit`), а у основного Dio таймаутов нет: зависший запрос
+  /// держал бы её. Web-адаптер ставит `xhr.timeout = connectTimeout +
+  /// receiveTimeout` — запрос целиком не дольше 20 с; таймаут приходит как
+  /// `NETWORK_ERROR`. `sendTimeout` на web без тела запроса не применяется.
+  static const connectTimeout = Duration(seconds: 10);
+  static const receiveTimeout = Duration(seconds: 10);
+
+  Options get _deviceRequestOptions =>
+      Options(connectTimeout: connectTimeout, receiveTimeout: receiveTimeout);
+
   Future<PushConfigDto> getConfig() async {
     final response = await _dio.get<Map<String, dynamic>>('/push/config');
     return PushConfigDto.fromJson(_requireData(response.data));
@@ -35,12 +46,16 @@ class PushDataSource {
               ? userAgent.substring(0, _userAgentMaxLength)
               : userAgent,
       },
+      options: _deviceRequestOptions,
     );
     return PushDeviceDto.fromJson(_requireData(response.data));
   }
 
   Future<void> deleteDevice(String deviceId) async {
-    await _dio.delete<void>('/push/devices/$deviceId');
+    await _dio.delete<void>(
+      '/push/devices/$deviceId',
+      options: _deviceRequestOptions,
+    );
   }
 
   Map<String, dynamic> _requireData(Map<String, dynamic>? data) {
