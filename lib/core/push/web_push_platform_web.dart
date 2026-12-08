@@ -16,6 +16,10 @@ const _openMessageType = 'smenka:push-open';
 /// Имя блокировки регистрации устройства, общей для вкладок.
 const _registrationLock = 'smenka-web-push-registration';
 
+/// Scope service worker'а push: его регистрирует Firebase JS SDK
+/// (`web/firebase-messaging-sw.js`).
+const _pushScope = '/firebase-cloud-messaging-push-scope';
+
 /// Web-реализация web push: FCM-токен через `firebase_messaging`, разрешение
 /// и сообщения service worker через DOM.
 ///
@@ -98,6 +102,20 @@ class WebPushPlatform implements WebPushPlatformApi {
 
   @override
   Future<void> deleteToken() => FirebaseMessaging.instance.deleteToken();
+
+  @override
+  Future<void> closeNotifications() async {
+    final navigator = web.window.navigator;
+    if (!navigator.has('serviceWorker')) return;
+    final registration = await navigator.serviceWorker
+        .getRegistration(_pushScope)
+        .toDart;
+    if (registration == null) return;
+    final shown = await registration.getNotifications().toDart;
+    for (final notification in shown.toDart) {
+      notification.close();
+    }
+  }
 
   @override
   Future<T> runExclusive<T>(Future<T> Function() action) async {

@@ -328,6 +328,8 @@ void main() {
 
       expect(platform.deleteTokenCalls, 1);
       expect(platform.exclusiveRuns, runsBefore + 1);
+      // Шторка: показанные push вышедшего закрыты.
+      expect(platform.closeNotificationsCalls, 1);
       expect(storage.deviceId, isNull);
       expect(storage.token, isNull);
       expect(storage.deviceUserId, isNull);
@@ -344,6 +346,7 @@ void main() {
       await settle();
 
       expect(platform.deleteTokenCalls, 0);
+      expect(platform.closeNotificationsCalls, 0);
       expect(storage.deviceId, 'device-1');
       expect(storage.token, 'fcm-token-1');
       expect(cubit.state.isRegistered, isFalse);

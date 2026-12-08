@@ -222,7 +222,17 @@ class PushCubit extends Cubit<PushState> {
   /// уже идёт, сначала запишет устройство, а отписка затем его вычистит.
   void _onSessionEnded(String? userId) {
     if (isClosed) return;
+    unawaited(_closeNotifications());
     unawaited(_forgetDevice(userId));
+  }
+
+  /// Шторка после выхода: уже показанные push вышедшего закрываются.
+  Future<void> _closeNotifications() async {
+    try {
+      await _platform.closeNotifications().timeout(_browserTimeout);
+    } on Object {
+      // Не закрылись — их содержимое останется до нажатия или очистки.
+    }
   }
 
   /// Отписывает браузер от push и стирает устройство локально: оно не должно

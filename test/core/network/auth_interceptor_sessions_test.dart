@@ -693,6 +693,7 @@ void main() {
     // web_push: сессия в браузере жива (её ведёт A) — проигравшая вкладка
     // подписку и устройство не трогает.
     expect(pushB.platform.deleteTokenCalls, 0);
+    expect(pushB.platform.closeNotificationsCalls, 0);
     expect(pushB.devices.deviceId, 'device-1');
     expect(pushB.devices.token, 'fcm-1');
   });
@@ -806,6 +807,7 @@ void main() {
         () => push.dataSource.logout(refreshToken: r1, pushToken: 'fcm-1'),
       ).called(1);
       expect(push.platform.deleteTokenCalls, 1);
+      expect(push.platform.closeNotificationsCalls, 1);
       expect(push.devices.deviceId, isNull);
     });
   });

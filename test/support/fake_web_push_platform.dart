@@ -70,6 +70,11 @@ class FakeWebPushPlatform implements WebPushPlatformApi {
     return token;
   }
 
+  int closeNotificationsCalls = 0;
+
+  @override
+  Future<void> closeNotifications() async => closeNotificationsCalls++;
+
   /// Не даёт `deleteToken` завершиться, пока тест не разрешит.
   Completer<void>? deleteTokenGate;
   Exception? deleteTokenError;

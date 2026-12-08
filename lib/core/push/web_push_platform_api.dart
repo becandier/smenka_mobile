@@ -41,6 +41,10 @@ abstract interface class WebPushPlatformApi {
   /// Отписывает браузер от FCM.
   Future<void> deleteToken();
 
+  /// Закрывает уже показанные уведомления push (шторка): после конца сессии
+  /// в них не должно оставаться чужого содержимого.
+  Future<void> closeNotifications();
+
   /// Выполняет [action] под блокировкой, общей для всех вкладок приложения
   /// (Web Locks API). Без поддержки блокировок — просто выполняет.
   Future<T> runExclusive<T>(Future<T> Function() action);

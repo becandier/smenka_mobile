@@ -38,6 +38,9 @@ class WebPushPlatform implements WebPushPlatformApi {
   Future<void> deleteToken() async {}
 
   @override
+  Future<void> closeNotifications() async {}
+
+  @override
   Future<T> runExclusive<T>(Future<T> Function() action) => action();
 
   @override
