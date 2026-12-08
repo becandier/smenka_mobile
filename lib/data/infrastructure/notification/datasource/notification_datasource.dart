@@ -26,7 +26,7 @@ class NotificationDataSource {
   /// `404 NOTIFICATION_NOT_FOUND`.
   Future<NotificationDto> getNotification(String notificationId) async {
     final response = await _dio.get<Map<String, dynamic>>(
-      '/notifications/$notificationId',
+      '/notifications/${Uri.encodeComponent(notificationId)}',
     );
     final data = response.data;
     if (data == null) {

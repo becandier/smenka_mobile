@@ -147,6 +147,22 @@ void main() {
     });
   });
 
+  test('GET /notifications/{id}: id кодируется как один сегмент', () async {
+    final adapter = _RecordingAdapter({
+      'id': 'n-1',
+      'type': 'checklist_reminder',
+      'title': 'Заполните чек-лист',
+      'is_read': false,
+      'created_at': '2026-12-08T10:00:00Z',
+    });
+
+    await NotificationDataSource(
+      dio: _dio(adapter),
+    ).getNotification('../users/me');
+
+    expect(adapter.requests.single.path, '/notifications/..%2Fusers%2Fme');
+  });
+
   test('GET /notifications/{id}', () async {
     final adapter = _RecordingAdapter({
       'id': 'n-1',

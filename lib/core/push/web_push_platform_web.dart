@@ -175,13 +175,13 @@ class WebPushPlatform implements WebPushPlatformApi {
     _ => WebPushPermission.notDetermined,
   };
 
-  /// `{type: 'smenka:push-open', notification_id}` от нашего SW → id. Прочие
-  /// сообщения (Firebase SDK, другие воркеры) — `null`.
+  /// `{type: 'smenka:push-open', notification_id}` от нашего SW → id
+  /// (только UUID, [parsePushNotificationId]). Прочие сообщения (Firebase SDK,
+  /// другие воркеры) — `null`.
   static String? _readOpenMessage(JSAny? data) {
     final message = data.dartify();
     if (message is! Map) return null;
     if (message['type'] != _openMessageType) return null;
-    final id = message['notification_id'];
-    return id is String && id.isNotEmpty ? id : null;
+    return parsePushNotificationId(message['notification_id']);
   }
 }
