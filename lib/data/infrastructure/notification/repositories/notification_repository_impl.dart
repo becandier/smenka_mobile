@@ -30,6 +30,14 @@ class NotificationRepositoryImpl
   }
 
   @override
+  Future<Task<AppNotification>> getNotification(String notificationId) {
+    return execute(() async {
+      final dto = await _dataSource.getNotification(notificationId);
+      return dto.toDomain();
+    });
+  }
+
+  @override
   Future<Task<int>> getUnreadCount() {
     return execute(_dataSource.getUnreadCount);
   }

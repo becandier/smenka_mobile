@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smenka_mobile/app/main_app/locator/_locator.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
+import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/_auth.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasource.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/repositories/auth_repository_impl.dart';
@@ -26,6 +28,9 @@ class AuthRepositoryInitializer implements ServiceInitializer {
       dataSource: dataSource,
       tokenStorage: tokenStorage,
       authNotifier: authNotifier,
+      pushDeviceStorage: PushDeviceStorage(
+        prefs: locator.get<SharedPreferences>(),
+      ),
     );
     locator.register<AuthRepository>(repository);
   }

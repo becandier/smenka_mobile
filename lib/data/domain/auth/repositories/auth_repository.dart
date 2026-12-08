@@ -33,7 +33,8 @@ abstract class AuthRepository {
   /// Обновление токенов (ротация — старый refresh revoked)
   Future<Task<AuthToken>> refresh({required String refreshToken});
 
-  /// Выход — очищает токены локально и на сервере
+  /// Выход — очищает токены локально и на сервере. Если на устройстве
+  /// включён web push, сервер заодно отвязывает его от аккаунта (`web_push`).
   Future<Task<void>> logout();
 
   /// Публичная конфигурация OAuth-провайдеров для платформы (флаг `enabled`

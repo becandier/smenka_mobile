@@ -56,10 +56,15 @@ class AuthDataSource {
     return AuthTokenDto.fromJson(response.data!);
   }
 
-  Future<void> logout({required String refreshToken}) async {
+  /// [pushToken] — FCM-токен этого устройства (`web_push`): сервер удаляет
+  /// устройство, если оно принадлежит пользователю refresh-токена.
+  Future<void> logout({required String refreshToken, String? pushToken}) async {
     await _dio.post<void>(
       '/auth/logout',
-      data: {'refresh_token': refreshToken},
+      data: {
+        'refresh_token': refreshToken,
+        if (pushToken != null) 'push_token': pushToken,
+      },
     );
   }
 

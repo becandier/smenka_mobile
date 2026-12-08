@@ -1,6 +1,7 @@
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/network/task_handler.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
+import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/_auth.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasource.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/dto/_dto.dart';
@@ -14,13 +15,18 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
     required AuthDataSource dataSource,
     required AuthTokenStorage tokenStorage,
     required AuthStateNotifier authNotifier,
+    PushDeviceStorage? pushDeviceStorage,
   }) : _dataSource = dataSource,
        _tokenStorage = tokenStorage,
-       _authNotifier = authNotifier;
+       _authNotifier = authNotifier,
+       _pushDeviceStorage = pushDeviceStorage;
 
   final AuthDataSource _dataSource;
   final AuthTokenStorage _tokenStorage;
   final AuthStateNotifier _authNotifier;
+
+  /// Устройство web push (`web_push`): его токен уходит в `POST /auth/logout`.
+  final PushDeviceStorage? _pushDeviceStorage;
 
   @override
   AuthStateNotifier get authNotifier => _authNotifier;
@@ -156,14 +162,17 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
   Future<Task<void>> logout() async {
     final reload = await _tokenStorage.reload();
     final refreshToken = _tokenStorage.refreshToken;
+    final foreignSession = reload == TokenReloadResult.foreignSession;
     final Future<void> clearing;
-    if (reload == TokenReloadResult.foreignSession) {
+    if (foreignSession) {
       _tokenStorage.forgetSession();
       clearing = Future<void>.value();
     } else {
       clearing = _tokenStorage.clearTokens();
     }
     _authNotifier.setState(const AuthState.unauthenticated());
+    // После смены состояния: порядок выхода выше не зависит от push.
+    final pushToken = foreignSession ? null : await _takePushTokenForLogout();
     try {
       await clearing;
     } catch (_) {
@@ -172,11 +181,34 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
     }
     if (refreshToken != null) {
       try {
-        await _dataSource.logout(refreshToken: refreshToken);
+        await _dataSource.logout(
+          refreshToken: refreshToken,
+          pushToken: pushToken,
+        );
       } catch (_) {
         // Серверный logout может упасть — локально сессия уже закрыта
       }
     }
     return const Task.success(null);
+  }
+
+  /// FCM-токен устройства для `POST /auth/logout` и локальная очистка
+  /// устройства (`web_push`): следующий вход зарегистрирует его заново, уже
+  /// за новым аккаунтом. Хранилище перечитывается — push могли включить в
+  /// другой вкладке. При чужой сессии в хранилище (вход другим аккаунтом в
+  /// другой вкладке) устройство теперь её, поэтому метод не вызывается.
+  /// Разрешение браузера не трогаем.
+  Future<String?> _takePushTokenForLogout() async {
+    final storage = _pushDeviceStorage;
+    if (storage == null) return null;
+    try {
+      await storage.reload();
+      final token = storage.token;
+      await storage.clearForLogout();
+      return token;
+    } catch (_) {
+      // Сбой localStorage не отменяет выход.
+      return null;
+    }
   }
 }

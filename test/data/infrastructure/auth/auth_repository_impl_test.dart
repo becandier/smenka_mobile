@@ -4,6 +4,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
+import 'package:smenka_mobile/data/api/local/push_device_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/_auth.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/auth_datasource.dart';
 import 'package:smenka_mobile/data/infrastructure/auth/datasource/dto/_dto.dart';
@@ -143,6 +144,81 @@ void main() {
       expect(result, isA<TaskSuccess<void>>());
       expect(localStorage, isEmpty);
       expect(authNotifier.isAuthenticated, isFalse);
+    });
+  });
+
+  group('logout и web push', () {
+    late PushDeviceStorage push;
+
+    setUp(() async {
+      push = PushDeviceStorage(prefs: await SharedPreferences.getInstance());
+      when(
+        () => dataSource.logout(
+          refreshToken: any(named: 'refreshToken'),
+          pushToken: any(named: 'pushToken'),
+        ),
+      ).thenAnswer((_) async {});
+      repository = AuthRepositoryImpl(
+        dataSource: dataSource,
+        tokenStorage: tokens,
+        authNotifier: authNotifier,
+        pushDeviceStorage: push,
+      );
+    });
+
+    test('передаёт push_token и забывает устройство, «Не сейчас» '
+        'остаётся', () async {
+      await push.saveDevice(id: 'device-1', token: 'fcm-token');
+      await push.setDisabledByUser(disabled: true);
+      final snoozed = DateTime.utc(2026, 12, 15);
+      await push.snoozeBanner(snoozed);
+
+      await repository.logout();
+
+      verify(
+        () => dataSource.logout(refreshToken: r1, pushToken: 'fcm-token'),
+      ).called(1);
+      expect(push.deviceId, isNull);
+      expect(push.token, isNull);
+      // Дефолт для следующего аккаунта — push включён.
+      expect(push.isDisabledByUser, isFalse);
+      expect(push.bannerSnoozedUntil, snoozed);
+    });
+
+    test('push включили в другой вкладке → токен перечитывается из '
+        'localStorage', () async {
+      // Эта вкладка закэшировала prefs без устройства; другая записала его.
+      SharedPreferences.setMockInitialValues({
+        'push_device_id': 'device-2',
+        'push_device_token': 'fcm-token-2',
+      });
+
+      await repository.logout();
+
+      verify(
+        () => dataSource.logout(refreshToken: r1, pushToken: 'fcm-token-2'),
+      ).called(1);
+      expect(push.token, isNull);
+    });
+
+    test('устройства нет → push_token не отправляется', () async {
+      await repository.logout();
+
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
+    });
+
+    test('другая вкладка вошла другим аккаунтом → её устройство не '
+        'трогаем', () async {
+      localStorage
+        ..[_accessKey] = y1
+        ..[_refreshKey] = ry;
+      await push.saveDevice(id: 'device-y', token: 'fcm-token');
+
+      await repository.logout();
+
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
+      expect(push.deviceId, 'device-y');
+      expect(push.token, 'fcm-token');
     });
   });
 

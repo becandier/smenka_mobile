@@ -21,6 +21,20 @@ class NotificationDataSource {
     return PaginatedNotificationsDto.fromJson(response.data!);
   }
 
+  /// Одно своё уведомление (`web_push`: открытие по нажатию на push, когда
+  /// ленты ещё нет в памяти). Чужое или несуществующее —
+  /// `404 NOTIFICATION_NOT_FOUND`.
+  Future<NotificationDto> getNotification(String notificationId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/notifications/$notificationId',
+    );
+    final data = response.data;
+    if (data == null) {
+      throw const FormatException('Пустой ответ /notifications/{id}');
+    }
+    return NotificationDto.fromJson(data);
+  }
+
   Future<int> getUnreadCount() async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/notifications/unread-count',
