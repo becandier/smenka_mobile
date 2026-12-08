@@ -35,6 +35,7 @@ import 'package:smenka_mobile/widgets/app_button.dart';
 import 'package:smenka_mobile/widgets/app_shimmer_loader.dart';
 import 'package:smenka_mobile/widgets/geo/geo_permission_dialogs.dart';
 import 'package:smenka_mobile/widgets/notification_bell_button.dart';
+import 'package:smenka_mobile/widgets/push_permission_banner.dart';
 import 'package:smenka_mobile/widgets/pwa_install_button.dart';
 
 part '../widgets/idle_shift_content.dart';
@@ -178,6 +179,9 @@ class _ShiftTrackerViewState extends State<_ShiftTrackerView>
               return Column(
                 children: [
                   if (state.isOffline) const _OfflineBanner(),
+                  // web_push: «Включите уведомления» / «Установите на экран
+                  // „Домой“»; вне web и без условий показа — пусто.
+                  const PushPermissionBanner(),
                   Expanded(
                     child: RefreshIndicator.adaptive(
                       onRefresh: () =>

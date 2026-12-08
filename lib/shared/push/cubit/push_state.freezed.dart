@@ -22,7 +22,9 @@ mixin _$PushState {
 /// нет входа или конфиг не загрузился; тогда плашки и переключателя нет.
  bool? get serverEnabled; WebPushPermission get permission;/// Устройство зарегистрировано на сервере за текущим пользователем.
  bool get isRegistered;/// Пользователь выключил push на этом устройстве.
- bool get isDisabledByUser;/// Нажатие на push, которое ещё не открыто: шелл откроет его, как только
+ bool get isDisabledByUser;/// Плашку скрыли «Не сейчас» меньше 7 дней назад.
+ bool get isBannerSnoozed;/// Идёт включение или выключение по действию пользователя.
+ bool get isBusy;/// Нажатие на push, которое ещё не открыто: шелл откроет его, как только
 /// пользователь окажется в авторизованной зоне.
  PushOpenRequest? get pendingOpen;
 /// Create a copy of PushState
@@ -35,16 +37,16 @@ $PushStateCopyWith<PushState> get copyWith => _$PushStateCopyWithImpl<PushState>
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PushState&&(identical(other.isWeb, isWeb) || other.isWeb == isWeb)&&(identical(other.isIos, isIos) || other.isIos == isIos)&&(identical(other.isStandalone, isStandalone) || other.isStandalone == isStandalone)&&(identical(other.isSupported, isSupported) || other.isSupported == isSupported)&&(identical(other.serverEnabled, serverEnabled) || other.serverEnabled == serverEnabled)&&(identical(other.permission, permission) || other.permission == permission)&&(identical(other.isRegistered, isRegistered) || other.isRegistered == isRegistered)&&(identical(other.isDisabledByUser, isDisabledByUser) || other.isDisabledByUser == isDisabledByUser)&&(identical(other.pendingOpen, pendingOpen) || other.pendingOpen == pendingOpen));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PushState&&(identical(other.isWeb, isWeb) || other.isWeb == isWeb)&&(identical(other.isIos, isIos) || other.isIos == isIos)&&(identical(other.isStandalone, isStandalone) || other.isStandalone == isStandalone)&&(identical(other.isSupported, isSupported) || other.isSupported == isSupported)&&(identical(other.serverEnabled, serverEnabled) || other.serverEnabled == serverEnabled)&&(identical(other.permission, permission) || other.permission == permission)&&(identical(other.isRegistered, isRegistered) || other.isRegistered == isRegistered)&&(identical(other.isDisabledByUser, isDisabledByUser) || other.isDisabledByUser == isDisabledByUser)&&(identical(other.isBannerSnoozed, isBannerSnoozed) || other.isBannerSnoozed == isBannerSnoozed)&&(identical(other.isBusy, isBusy) || other.isBusy == isBusy)&&(identical(other.pendingOpen, pendingOpen) || other.pendingOpen == pendingOpen));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,isWeb,isIos,isStandalone,isSupported,serverEnabled,permission,isRegistered,isDisabledByUser,pendingOpen);
+int get hashCode => Object.hash(runtimeType,isWeb,isIos,isStandalone,isSupported,serverEnabled,permission,isRegistered,isDisabledByUser,isBannerSnoozed,isBusy,pendingOpen);
 
 @override
 String toString() {
-  return 'PushState(isWeb: $isWeb, isIos: $isIos, isStandalone: $isStandalone, isSupported: $isSupported, serverEnabled: $serverEnabled, permission: $permission, isRegistered: $isRegistered, isDisabledByUser: $isDisabledByUser, pendingOpen: $pendingOpen)';
+  return 'PushState(isWeb: $isWeb, isIos: $isIos, isStandalone: $isStandalone, isSupported: $isSupported, serverEnabled: $serverEnabled, permission: $permission, isRegistered: $isRegistered, isDisabledByUser: $isDisabledByUser, isBannerSnoozed: $isBannerSnoozed, isBusy: $isBusy, pendingOpen: $pendingOpen)';
 }
 
 
@@ -55,7 +57,7 @@ abstract mixin class $PushStateCopyWith<$Res>  {
   factory $PushStateCopyWith(PushState value, $Res Function(PushState) _then) = _$PushStateCopyWithImpl;
 @useResult
 $Res call({
- bool isWeb, bool isIos, bool isStandalone, bool isSupported, bool? serverEnabled, WebPushPermission permission, bool isRegistered, bool isDisabledByUser, PushOpenRequest? pendingOpen
+ bool isWeb, bool isIos, bool isStandalone, bool isSupported, bool? serverEnabled, WebPushPermission permission, bool isRegistered, bool isDisabledByUser, bool isBannerSnoozed, bool isBusy, PushOpenRequest? pendingOpen
 });
 
 
@@ -72,7 +74,7 @@ class _$PushStateCopyWithImpl<$Res>
 
 /// Create a copy of PushState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? isWeb = null,Object? isIos = null,Object? isStandalone = null,Object? isSupported = null,Object? serverEnabled = freezed,Object? permission = null,Object? isRegistered = null,Object? isDisabledByUser = null,Object? pendingOpen = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? isWeb = null,Object? isIos = null,Object? isStandalone = null,Object? isSupported = null,Object? serverEnabled = freezed,Object? permission = null,Object? isRegistered = null,Object? isDisabledByUser = null,Object? isBannerSnoozed = null,Object? isBusy = null,Object? pendingOpen = freezed,}) {
   return _then(_self.copyWith(
 isWeb: null == isWeb ? _self.isWeb : isWeb // ignore: cast_nullable_to_non_nullable
 as bool,isIos: null == isIos ? _self.isIos : isIos // ignore: cast_nullable_to_non_nullable
@@ -82,6 +84,8 @@ as bool,serverEnabled: freezed == serverEnabled ? _self.serverEnabled : serverEn
 as bool?,permission: null == permission ? _self.permission : permission // ignore: cast_nullable_to_non_nullable
 as WebPushPermission,isRegistered: null == isRegistered ? _self.isRegistered : isRegistered // ignore: cast_nullable_to_non_nullable
 as bool,isDisabledByUser: null == isDisabledByUser ? _self.isDisabledByUser : isDisabledByUser // ignore: cast_nullable_to_non_nullable
+as bool,isBannerSnoozed: null == isBannerSnoozed ? _self.isBannerSnoozed : isBannerSnoozed // ignore: cast_nullable_to_non_nullable
+as bool,isBusy: null == isBusy ? _self.isBusy : isBusy // ignore: cast_nullable_to_non_nullable
 as bool,pendingOpen: freezed == pendingOpen ? _self.pendingOpen : pendingOpen // ignore: cast_nullable_to_non_nullable
 as PushOpenRequest?,
   ));
@@ -180,10 +184,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  PushOpenRequest? pendingOpen)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  bool isBannerSnoozed,  bool isBusy,  PushOpenRequest? pendingOpen)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PushState() when $default != null:
-return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.pendingOpen);case _:
+return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.isBannerSnoozed,_that.isBusy,_that.pendingOpen);case _:
   return orElse();
 
 }
@@ -201,10 +205,10 @@ return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  PushOpenRequest? pendingOpen)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  bool isBannerSnoozed,  bool isBusy,  PushOpenRequest? pendingOpen)  $default,) {final _that = this;
 switch (_that) {
 case _PushState():
-return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.pendingOpen);case _:
+return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.isBannerSnoozed,_that.isBusy,_that.pendingOpen);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -221,10 +225,10 @@ return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  PushOpenRequest? pendingOpen)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( bool isWeb,  bool isIos,  bool isStandalone,  bool isSupported,  bool? serverEnabled,  WebPushPermission permission,  bool isRegistered,  bool isDisabledByUser,  bool isBannerSnoozed,  bool isBusy,  PushOpenRequest? pendingOpen)?  $default,) {final _that = this;
 switch (_that) {
 case _PushState() when $default != null:
-return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.pendingOpen);case _:
+return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_that.serverEnabled,_that.permission,_that.isRegistered,_that.isDisabledByUser,_that.isBannerSnoozed,_that.isBusy,_that.pendingOpen);case _:
   return null;
 
 }
@@ -236,7 +240,7 @@ return $default(_that.isWeb,_that.isIos,_that.isStandalone,_that.isSupported,_th
 
 
 class _PushState extends PushState {
-  const _PushState({this.isWeb = false, this.isIos = false, this.isStandalone = false, this.isSupported = false, this.serverEnabled, this.permission = WebPushPermission.unsupported, this.isRegistered = false, this.isDisabledByUser = false, this.pendingOpen}): super._();
+  const _PushState({this.isWeb = false, this.isIos = false, this.isStandalone = false, this.isSupported = false, this.serverEnabled, this.permission = WebPushPermission.unsupported, this.isRegistered = false, this.isDisabledByUser = false, this.isBannerSnoozed = false, this.isBusy = false, this.pendingOpen}): super._();
   
 
 /// Web-сборка. На native вся фича выключена.
@@ -255,6 +259,10 @@ class _PushState extends PushState {
 @override@JsonKey() final  bool isRegistered;
 /// Пользователь выключил push на этом устройстве.
 @override@JsonKey() final  bool isDisabledByUser;
+/// Плашку скрыли «Не сейчас» меньше 7 дней назад.
+@override@JsonKey() final  bool isBannerSnoozed;
+/// Идёт включение или выключение по действию пользователя.
+@override@JsonKey() final  bool isBusy;
 /// Нажатие на push, которое ещё не открыто: шелл откроет его, как только
 /// пользователь окажется в авторизованной зоне.
 @override final  PushOpenRequest? pendingOpen;
@@ -269,16 +277,16 @@ _$PushStateCopyWith<_PushState> get copyWith => __$PushStateCopyWithImpl<_PushSt
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PushState&&(identical(other.isWeb, isWeb) || other.isWeb == isWeb)&&(identical(other.isIos, isIos) || other.isIos == isIos)&&(identical(other.isStandalone, isStandalone) || other.isStandalone == isStandalone)&&(identical(other.isSupported, isSupported) || other.isSupported == isSupported)&&(identical(other.serverEnabled, serverEnabled) || other.serverEnabled == serverEnabled)&&(identical(other.permission, permission) || other.permission == permission)&&(identical(other.isRegistered, isRegistered) || other.isRegistered == isRegistered)&&(identical(other.isDisabledByUser, isDisabledByUser) || other.isDisabledByUser == isDisabledByUser)&&(identical(other.pendingOpen, pendingOpen) || other.pendingOpen == pendingOpen));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PushState&&(identical(other.isWeb, isWeb) || other.isWeb == isWeb)&&(identical(other.isIos, isIos) || other.isIos == isIos)&&(identical(other.isStandalone, isStandalone) || other.isStandalone == isStandalone)&&(identical(other.isSupported, isSupported) || other.isSupported == isSupported)&&(identical(other.serverEnabled, serverEnabled) || other.serverEnabled == serverEnabled)&&(identical(other.permission, permission) || other.permission == permission)&&(identical(other.isRegistered, isRegistered) || other.isRegistered == isRegistered)&&(identical(other.isDisabledByUser, isDisabledByUser) || other.isDisabledByUser == isDisabledByUser)&&(identical(other.isBannerSnoozed, isBannerSnoozed) || other.isBannerSnoozed == isBannerSnoozed)&&(identical(other.isBusy, isBusy) || other.isBusy == isBusy)&&(identical(other.pendingOpen, pendingOpen) || other.pendingOpen == pendingOpen));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,isWeb,isIos,isStandalone,isSupported,serverEnabled,permission,isRegistered,isDisabledByUser,pendingOpen);
+int get hashCode => Object.hash(runtimeType,isWeb,isIos,isStandalone,isSupported,serverEnabled,permission,isRegistered,isDisabledByUser,isBannerSnoozed,isBusy,pendingOpen);
 
 @override
 String toString() {
-  return 'PushState(isWeb: $isWeb, isIos: $isIos, isStandalone: $isStandalone, isSupported: $isSupported, serverEnabled: $serverEnabled, permission: $permission, isRegistered: $isRegistered, isDisabledByUser: $isDisabledByUser, pendingOpen: $pendingOpen)';
+  return 'PushState(isWeb: $isWeb, isIos: $isIos, isStandalone: $isStandalone, isSupported: $isSupported, serverEnabled: $serverEnabled, permission: $permission, isRegistered: $isRegistered, isDisabledByUser: $isDisabledByUser, isBannerSnoozed: $isBannerSnoozed, isBusy: $isBusy, pendingOpen: $pendingOpen)';
 }
 
 
@@ -289,7 +297,7 @@ abstract mixin class _$PushStateCopyWith<$Res> implements $PushStateCopyWith<$Re
   factory _$PushStateCopyWith(_PushState value, $Res Function(_PushState) _then) = __$PushStateCopyWithImpl;
 @override @useResult
 $Res call({
- bool isWeb, bool isIos, bool isStandalone, bool isSupported, bool? serverEnabled, WebPushPermission permission, bool isRegistered, bool isDisabledByUser, PushOpenRequest? pendingOpen
+ bool isWeb, bool isIos, bool isStandalone, bool isSupported, bool? serverEnabled, WebPushPermission permission, bool isRegistered, bool isDisabledByUser, bool isBannerSnoozed, bool isBusy, PushOpenRequest? pendingOpen
 });
 
 
@@ -306,7 +314,7 @@ class __$PushStateCopyWithImpl<$Res>
 
 /// Create a copy of PushState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? isWeb = null,Object? isIos = null,Object? isStandalone = null,Object? isSupported = null,Object? serverEnabled = freezed,Object? permission = null,Object? isRegistered = null,Object? isDisabledByUser = null,Object? pendingOpen = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? isWeb = null,Object? isIos = null,Object? isStandalone = null,Object? isSupported = null,Object? serverEnabled = freezed,Object? permission = null,Object? isRegistered = null,Object? isDisabledByUser = null,Object? isBannerSnoozed = null,Object? isBusy = null,Object? pendingOpen = freezed,}) {
   return _then(_PushState(
 isWeb: null == isWeb ? _self.isWeb : isWeb // ignore: cast_nullable_to_non_nullable
 as bool,isIos: null == isIos ? _self.isIos : isIos // ignore: cast_nullable_to_non_nullable
@@ -316,6 +324,8 @@ as bool,serverEnabled: freezed == serverEnabled ? _self.serverEnabled : serverEn
 as bool?,permission: null == permission ? _self.permission : permission // ignore: cast_nullable_to_non_nullable
 as WebPushPermission,isRegistered: null == isRegistered ? _self.isRegistered : isRegistered // ignore: cast_nullable_to_non_nullable
 as bool,isDisabledByUser: null == isDisabledByUser ? _self.isDisabledByUser : isDisabledByUser // ignore: cast_nullable_to_non_nullable
+as bool,isBannerSnoozed: null == isBannerSnoozed ? _self.isBannerSnoozed : isBannerSnoozed // ignore: cast_nullable_to_non_nullable
+as bool,isBusy: null == isBusy ? _self.isBusy : isBusy // ignore: cast_nullable_to_non_nullable
 as bool,pendingOpen: freezed == pendingOpen ? _self.pendingOpen : pendingOpen // ignore: cast_nullable_to_non_nullable
 as PushOpenRequest?,
   ));

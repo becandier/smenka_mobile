@@ -3657,6 +3657,54 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».'**
   String get pwaInstallManualHint;
+
+  /// No description provided for @pushBannerEnableText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Включите уведомления, чтобы не пропустить напоминания'**
+  String get pushBannerEnableText;
+
+  /// No description provided for @pushBannerEnableAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Включить'**
+  String get pushBannerEnableAction;
+
+  /// No description provided for @pushBannerLater.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не сейчас'**
+  String get pushBannerLater;
+
+  /// No description provided for @pushBannerInstallText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Установите приложение на экран «Домой», чтобы получать уведомления'**
+  String get pushBannerInstallText;
+
+  /// No description provided for @pushBannerInstallAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Как установить'**
+  String get pushBannerInstallAction;
+
+  /// No description provided for @pushToggleTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Push-уведомления на этом устройстве'**
+  String get pushToggleTitle;
+
+  /// No description provided for @pushToggleBlockedHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Уведомления запрещены. Разрешите их в настройках сайта в браузере (значок слева от адреса) или, для приложения на экране «Домой», в настройках телефона: Настройки → Уведомления → Smenka.'**
+  String get pushToggleBlockedHint;
+
+  /// No description provided for @errorPushTokenFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось включить уведомления в этом браузере. Попробуйте позже.'**
+  String get errorPushTokenFailed;
 }
 
 class _AppLocalizationsDelegate

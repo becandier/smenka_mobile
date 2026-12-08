@@ -1,21 +1,27 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:smenka_mobile/core/bloc/section_data.dart';
+import 'package:smenka_mobile/core/router/app_modals.dart';
 import 'package:smenka_mobile/core/router/app_router.dart';
 import 'package:smenka_mobile/core/theme/colors/app_colors.dart.dart';
 import 'package:smenka_mobile/data/domain/organization/models/_models.dart';
 import 'package:smenka_mobile/data/domain/user/models/_models.dart';
+import 'package:smenka_mobile/l10n/error_localization.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
 import 'package:smenka_mobile/pages/profile/cubit/profile_cubit.dart';
 import 'package:smenka_mobile/pages/profile/cubit/profile_state.dart';
 import 'package:smenka_mobile/pages/theme/widgets/theme_button_widget.dart';
+import 'package:smenka_mobile/shared/push/_push.dart';
 import 'package:smenka_mobile/widgets/_widgets.dart';
 
 part '../widgets/_profile_header.dart';
 part '../widgets/_personal_info_section.dart';
 part '../widgets/_organizations_section.dart';
 part '../widgets/_settings_section.dart';
+part '../widgets/_push_toggle_tile.dart';
 
 @RoutePage()
 class ProfilePage extends StatelessWidget {

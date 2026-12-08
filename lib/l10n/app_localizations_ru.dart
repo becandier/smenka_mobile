@@ -2013,4 +2013,32 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get pwaInstallManualHint =>
       'Откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».';
+
+  @override
+  String get pushBannerEnableText =>
+      'Включите уведомления, чтобы не пропустить напоминания';
+
+  @override
+  String get pushBannerEnableAction => 'Включить';
+
+  @override
+  String get pushBannerLater => 'Не сейчас';
+
+  @override
+  String get pushBannerInstallText =>
+      'Установите приложение на экран «Домой», чтобы получать уведомления';
+
+  @override
+  String get pushBannerInstallAction => 'Как установить';
+
+  @override
+  String get pushToggleTitle => 'Push-уведомления на этом устройстве';
+
+  @override
+  String get pushToggleBlockedHint =>
+      'Уведомления запрещены. Разрешите их в настройках сайта в браузере (значок слева от адреса) или, для приложения на экране «Домой», в настройках телефона: Настройки → Уведомления → Smenka.';
+
+  @override
+  String get errorPushTokenFailed =>
+      'Не удалось включить уведомления в этом браузере. Попробуйте позже.';
 }

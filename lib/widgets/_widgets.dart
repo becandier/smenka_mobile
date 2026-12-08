@@ -14,6 +14,7 @@ export 'paginated_section_data/_paginated_section_data.dart';
 export 'period_preset_selector.dart';
 export 'pin_code_field.dart';
 export 'purged_photo_tile.dart';
+export 'push_permission_banner.dart';
 export 'pwa_install_button.dart';
 export 'section_data/_section_data.dart';
 export 'shift_author_block.dart';

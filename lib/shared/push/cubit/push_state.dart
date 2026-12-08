@@ -3,6 +3,30 @@ import 'package:smenka_mobile/core/push/web_push_platform_api.dart';
 
 part 'push_state.freezed.dart';
 
+/// Что показывать в плашке на главной (вкладка «Смена»).
+enum PushBanner {
+  none,
+
+  /// «Включите уведомления» — системный запрос разрешения по нажатию.
+  enable,
+
+  /// iPhone/iPad в обычной вкладке Safari: push там недоступен, только в
+  /// установленном на экран «Домой» приложении.
+  install,
+}
+
+/// Переключатель «Push-уведомления на этом устройстве» в профиле.
+enum PushToggle {
+  /// Не web, браузер не поддерживает push, сервер выключил push или конфиг
+  /// не загрузился.
+  hidden,
+  on,
+  off,
+
+  /// Запрещено в браузере — неактивен, с подсказкой.
+  blocked,
+}
+
 @freezed
 abstract class PushState with _$PushState {
   const factory PushState({
@@ -30,6 +54,12 @@ abstract class PushState with _$PushState {
     /// Пользователь выключил push на этом устройстве.
     @Default(false) bool isDisabledByUser,
 
+    /// Плашку скрыли «Не сейчас» меньше 7 дней назад.
+    @Default(false) bool isBannerSnoozed,
+
+    /// Идёт включение или выключение по действию пользователя.
+    @Default(false) bool isBusy,
+
     /// Нажатие на push, которое ещё не открыто: шелл откроет его, как только
     /// пользователь окажется в авторизованной зоне.
     PushOpenRequest? pendingOpen,
@@ -44,6 +74,34 @@ abstract class PushState with _$PushState {
       isSupported &&
       permission == WebPushPermission.granted &&
       !isDisabledByUser;
+
+  PushBanner get banner {
+    if (!isWeb || !(serverEnabled ?? false) || isBannerSnoozed) {
+      return PushBanner.none;
+    }
+    // В обычной вкладке Safari на iOS push не поддерживается вовсе, поэтому
+    // проверка установки — раньше проверки поддержки.
+    if (isIos && !isStandalone) return PushBanner.install;
+    if (isSupported &&
+        permission == WebPushPermission.notDetermined &&
+        !isDisabledByUser) {
+      return PushBanner.enable;
+    }
+    return PushBanner.none;
+  }
+
+  PushToggle get toggle {
+    if (!isWeb || !(serverEnabled ?? false) || !isSupported) {
+      return PushToggle.hidden;
+    }
+    return switch (permission) {
+      WebPushPermission.unsupported => PushToggle.hidden,
+      WebPushPermission.denied => PushToggle.blocked,
+      WebPushPermission.granted when isRegistered && !isDisabledByUser =>
+        PushToggle.on,
+      _ => PushToggle.off,
+    };
+  }
 }
 
 /// Запрос открыть уведомление по нажатию на push. [sequence] отличает

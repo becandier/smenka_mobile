@@ -81,6 +81,8 @@ String localizedErrorMessage(
     'KNOWLEDGE_NODE_NOT_FOUND' => l10n.errorKnowledgeNodeNotFound,
     // notifications: центр уведомлений
     'NOTIFICATION_NOT_FOUND' => l10n.errorNotificationNotFound,
+    // web_push: клиентский код (PushCubit) — браузер не выдал FCM-токен
+    'PUSH_TOKEN_FAILED' => l10n.errorPushTokenFailed,
     // employee_tests: прохождение тестов сотрудником
     'TEST_ATTEMPTS_EXHAUSTED' => l10n.errorTestAttemptsExhausted,
     'TEST_ALREADY_PASSED' => l10n.errorTestAlreadyPassed,

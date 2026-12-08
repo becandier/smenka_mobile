@@ -26,10 +26,12 @@ class PushCubit extends Cubit<PushState> {
     required AuthStateNotifier authNotifier,
     required WebPushPlatformApi platform,
     AppForegroundSource? foreground,
+    DateTime Function()? now,
   }) : _repository = repository,
        _storage = storage,
        _authNotifier = authNotifier,
        _platform = platform,
+       _now = now ?? DateTime.now,
        super(const PushState()) {
     _init(foreground);
   }
@@ -38,10 +40,18 @@ class PushCubit extends Cubit<PushState> {
   /// сбой service worker, блокировка сети).
   static const tokenFailedCode = 'PUSH_TOKEN_FAILED';
 
+  /// Устройства уже нет на сервере (`DELETE /push/devices/{id}`): для
+  /// выключения это успех.
+  static const deviceNotFoundCode = 'PUSH_DEVICE_NOT_FOUND';
+
+  /// «Не сейчас» скрывает плашку на этот срок.
+  static const bannerSnooze = Duration(days: 7);
+
   final PushRepository _repository;
   final PushDeviceStorage _storage;
   final AuthStateNotifier _authNotifier;
   final WebPushPlatformApi _platform;
+  final DateTime Function() _now;
 
   AppForegroundSource? _foreground;
   StreamSubscription<bool>? _foregroundSubscription;
@@ -162,9 +172,15 @@ class PushCubit extends Cubit<PushState> {
         permission: _platform.permission,
         isRegistered: _storage.deviceId != null,
         isDisabledByUser: _storage.isDisabledByUser,
+        isBannerSnoozed: _isBannerSnoozed(),
       ),
     );
     if (state.canAutoRegister) await _register(session);
+  }
+
+  bool _isBannerSnoozed() {
+    final until = _storage.bannerSnoozedUntil;
+    return until != null && _now().isBefore(until);
   }
 
   /// Возврат во вкладку: разрешение могли выдать в настройках браузера —
@@ -172,9 +188,104 @@ class PushCubit extends Cubit<PushState> {
   void _onForegroundChanged(bool isForeground) {
     if (!isForeground || isClosed || !_authNotifier.isAuthenticated) return;
     final permission = _platform.permission;
-    if (permission == state.permission) return;
-    emit(state.copyWith(permission: permission));
-    if (state.canAutoRegister) unawaited(_register(_session));
+    final permissionChanged = permission != state.permission;
+    final isBannerSnoozed = _isBannerSnoozed();
+    if (!permissionChanged && isBannerSnoozed == state.isBannerSnoozed) return;
+    emit(
+      state.copyWith(permission: permission, isBannerSnoozed: isBannerSnoozed),
+    );
+    // Разрешение отзывали и выдали снова — у браузера новая подписка, поэтому
+    // регистрируем и при сохранённом устройстве.
+    if (permissionChanged && state.canAutoRegister) {
+      unawaited(_register(_session));
+    }
+  }
+
+  /// «Включить» на плашке или в профиле. Вызывать прямо из обработчика
+  /// нажатия: системный запрос разрешения уходит до первого `await`, иначе
+  /// iOS его не покажет. Возвращает ошибку для сообщения пользователю;
+  /// отказ в разрешении ошибкой не считается — его покажет состояние.
+  Future<ApiException?> enable() async {
+    if (state.isBusy || !state.isSupported || state.serverEnabled != true) {
+      return null;
+    }
+    final permissionRequest = state.permission == WebPushPermission.granted
+        ? null
+        : _platform.requestPermission();
+    final session = _session;
+    emit(state.copyWith(isBusy: true));
+    try {
+      if (permissionRequest != null) {
+        final permission = await permissionRequest;
+        if (_isStale(session)) return null;
+        emit(state.copyWith(permission: permission));
+        if (permission != WebPushPermission.granted) return null;
+      }
+      await _storage.setDisabledByUser(disabled: false);
+      if (_isStale(session)) return null;
+      emit(state.copyWith(isDisabledByUser: false));
+      return await _register(session);
+    } finally {
+      if (!isClosed) emit(state.copyWith(isBusy: false));
+    }
+  }
+
+  /// Выключение в профиле: `DELETE /push/devices/{id}`, `deleteToken()` и
+  /// флаг «выключено пользователем» — пока он стоит, устройство не
+  /// регистрируется при запуске. При ошибке сети состояние не меняется
+  /// (переключатель остаётся включённым) и возвращается ошибка.
+  Future<ApiException?> disable() async {
+    if (state.isBusy) return null;
+    final session = _session;
+    emit(state.copyWith(isBusy: true));
+    try {
+      // Регистрация, которая уже идёт, иначе записала бы устройство после
+      // удаления.
+      final running = _registration;
+      if (running != null) await running;
+      if (_isStale(session)) return null;
+      return await _platform.runExclusive(() => _disableExclusive(session));
+    } finally {
+      if (!isClosed) emit(state.copyWith(isBusy: false));
+    }
+  }
+
+  Future<ApiException?> _disableExclusive(int session) async {
+    // Устройство могли зарегистрировать заново в другой вкладке.
+    await _storage.reload();
+    if (_isStale(session)) return null;
+    final deviceId = _storage.deviceId;
+    if (deviceId != null) {
+      final result = await _repository.deleteDevice(deviceId);
+      if (_isStale(session)) return null;
+      if (result case TaskFailure(
+        :final error,
+      ) when error.code != deviceNotFoundCode) {
+        return error;
+      }
+    }
+    try {
+      await _platform.deleteToken();
+    } on Object {
+      // Сервер устройство уже забыл и на этот токен не шлёт; подписка
+      // браузера останется до следующего включения, которое её обновит.
+    }
+    await _storage.clearDevice();
+    await _storage.setDisabledByUser(disabled: true);
+    if (!_isStale(session)) {
+      emit(state.copyWith(isRegistered: false, isDisabledByUser: true));
+    }
+    return null;
+  }
+
+  /// «Не сейчас» на плашке: скрыть на [bannerSnooze] для всех вкладок.
+  Future<void> snoozeBanner() async {
+    emit(state.copyWith(isBannerSnoozed: true));
+    try {
+      await _storage.snoozeBanner(_now().add(bannerSnooze));
+    } on Object {
+      // Не записалось — плашка вернётся при следующем запуске.
+    }
   }
 
   /// `getToken` → `POST /push/devices` → id и токен локально. Две вкладки не
