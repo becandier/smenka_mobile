@@ -146,20 +146,36 @@ final class ChecklistReminderOpenFill extends ChecklistReminderDecision {
 final class ChecklistReminderUnavailable extends ChecklistReminderDecision {
   const ChecklistReminderUnavailable({required this.code, this.message});
 
-  final String? code;
+  final String code;
 
-  /// Текст сервера — фолбэк для незнакомого [code].
+  /// Текст сервера — фолбэк, если для [code] нет локализации.
   final String? message;
 }
 
-/// Сетевой сбой: судить о доступности нельзя — только сообщение, без
-/// перехода; повторный тап по уведомлению попробует снова.
+/// Судить о доступности нельзя (сеть, 5xx во время выкладки,
+/// `INTERNAL_ERROR`, незнакомый код) — только сообщение, без перехода;
+/// повторный тап по уведомлению попробует снова.
 final class ChecklistReminderLoadFailed extends ChecklistReminderDecision {
   const ChecklistReminderLoadFailed({required this.code, this.message});
 
   final String? code;
   final String? message;
 }
+
+/// Коды, по которым чек-лист из напоминания точно недоступен
+/// (`../docs/ERROR_FORMAT.md`). `GET /shifts/{id}/checklists/{instance_id}`
+/// отдаёт из них `SHIFT_NOT_FOUND`, `INSTANCE_NOT_FOUND` и `FORBIDDEN`;
+/// `ORG_NOT_FOUND`/`MEMBER_NOT_FOUND` (организация удалена, участника
+/// исключили) и `SHIFT_FINISHED` означают то же самое. Решение — только по
+/// `error.code`: любой другой сбой не повод уводить пользователя в историю.
+const _checklistUnavailableErrorCodes = {
+  'SHIFT_NOT_FOUND',
+  'INSTANCE_NOT_FOUND',
+  'FORBIDDEN',
+  'ORG_NOT_FOUND',
+  'MEMBER_NOT_FOUND',
+  checklistFillClosedErrorCode,
+};
 
 ChecklistReminderDecision decideChecklistReminder(
   Task<ChecklistInstanceDetail> result,
@@ -169,10 +185,14 @@ ChecklistReminderDecision decideChecklistReminder(
   TaskSuccess() => const ChecklistReminderUnavailable(
     code: checklistFillClosedErrorCode,
   ),
-  TaskFailure(error: NetworkException(:final code, :final message)) =>
-    ChecklistReminderLoadFailed(code: code, message: message),
-  TaskFailure(:final error) => ChecklistReminderUnavailable(
-    code: error.code,
-    message: error.message,
-  ),
+  TaskFailure(:final error) => switch (error.code) {
+    final String code
+        when error is! NetworkException &&
+            _checklistUnavailableErrorCodes.contains(code) =>
+      ChecklistReminderUnavailable(code: code, message: error.message),
+    final code => ChecklistReminderLoadFailed(
+      code: code,
+      message: error.message,
+    ),
+  },
 };

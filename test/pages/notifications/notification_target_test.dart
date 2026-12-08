@@ -219,8 +219,15 @@ void main() {
       );
     });
 
-    test('экран отвечает ошибкой → её код и история', () {
-      for (final code in ['SHIFT_NOT_FOUND', 'INSTANCE_NOT_FOUND']) {
+    test('чек-лист недоступен по коду ошибки → её код и история', () {
+      for (final code in [
+        'SHIFT_NOT_FOUND',
+        'INSTANCE_NOT_FOUND',
+        'FORBIDDEN',
+        'ORG_NOT_FOUND',
+        'MEMBER_NOT_FOUND',
+        'SHIFT_FINISHED',
+      ]) {
         expect(
           decideChecklistReminder(
             Task.failure(
@@ -230,6 +237,29 @@ void main() {
           isA<ChecklistReminderUnavailable>()
               .having((d) => d.code, 'code', code)
               .having((d) => d.message, 'message', 'Не найдено'),
+        );
+      }
+    });
+
+    test('сбой без признака недоступности (5xx на выкладке, INTERNAL_ERROR, '
+        'незнакомый код) → только сообщение, без перехода', () {
+      final failures = <ApiException>[
+        const ApiException.server(message: 'Bad Gateway'),
+        const ApiException.server(message: 'Ошибка', code: 'INTERNAL_ERROR'),
+        const ApiException.server(message: 'Что-то новое', code: 'NEW_CODE'),
+        const ApiException.validation(
+          message: 'Неверный id',
+          errors: {},
+          code: 'VALIDATION_ERROR',
+        ),
+      ];
+      for (final failure in failures) {
+        expect(
+          decideChecklistReminder(Task.failure(failure)),
+          isA<ChecklistReminderLoadFailed>()
+              .having((d) => d.code, 'code', failure.code)
+              .having((d) => d.message, 'message', failure.message),
+          reason: '$failure',
         );
       }
     });
