@@ -150,22 +150,26 @@ class AuthRepositoryImpl with TaskHandler implements AuthRepository {
   /// вкладка забывает свою сессию без `clearTokens`, иначе выход отсюда
   /// разлогинил бы чужой аккаунт). Локальная очистка идёт до сетевого
   /// запроса: refresh, который `AuthInterceptor` сейчас ведёт, увидит смену
-  /// сессии и не сохранит новую пару.
+  /// сессии и не сохранит новую пару. Если она уже пишется, `clearTokens`
+  /// удалит ключи после записи, а пользователь выходит, не дожидаясь её.
   @override
   Future<Task<void>> logout() async {
     final reload = await _tokenStorage.reload();
     final refreshToken = _tokenStorage.refreshToken;
+    final Future<void> clearing;
     if (reload == TokenReloadResult.foreignSession) {
       _tokenStorage.forgetSession();
+      clearing = Future<void>.value();
     } else {
-      try {
-        await _tokenStorage.clearTokens();
-      } catch (_) {
-        // Кэш уже пуст, а пару, которую не удалось стереть из хранилища,
-        // reload в эту вкладку не вернёт (см. AuthTokenStorage.reload).
-      }
+      clearing = _tokenStorage.clearTokens();
     }
     _authNotifier.setState(const AuthState.unauthenticated());
+    try {
+      await clearing;
+    } catch (_) {
+      // Кэш уже пуст, а пару, которую не удалось стереть из хранилища,
+      // reload в эту вкладку не вернёт (см. AuthTokenStorage.reload).
+    }
     if (refreshToken != null) {
       try {
         await _dataSource.logout(refreshToken: refreshToken);

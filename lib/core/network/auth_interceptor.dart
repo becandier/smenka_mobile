@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:smenka_mobile/core/network/api_response_interceptor.dart';
@@ -36,9 +38,14 @@ import 'package:smenka_mobile/data/domain/auth/models/_models.dart';
 /// refresh отзывается.
 ///
 /// Не больше одного refresh на запрос. Выход — только при окончательном
-/// отказе сервера в refresh (401 `INVALID_TOKEN`). Сеть, таймаут, 5xx (502
-/// от Caddy на автодеплое), 429 — временный сбой: токены не трогаем,
-/// исходный запрос завершается этой ошибкой, следующий попробует снова.
+/// отказе сервера в refresh (401 `INVALID_TOKEN`). Если в хранилище всё ещё
+/// тот же отклонённый refresh, выходит только эта вкладка
+/// ([AuthTokenStorage.forgetSession]): другая могла одновременно ротировать
+/// его успешно и вот-вот запишет новую пару. Пару, которую так никто и не
+/// сменил, стирает отложенная проверка ([AuthTokenStorage.removeStalePair]).
+/// Сеть, таймаут, 5xx (502 от Caddy на автодеплое), 429 — временный сбой:
+/// токены не трогаем, исходный запрос завершается этой ошибкой, следующий
+/// попробует снова.
 ///
 /// Refresh и повтор идут через отдельные экземпляры `Dio` без этого
 /// интерсептора. `QueuedInterceptor` обрабатывает ошибки строго по одной:
@@ -53,11 +60,13 @@ class AuthInterceptor extends QueuedInterceptor {
     required Dio dio,
     @visibleForTesting Dio? refreshDio,
     @visibleForTesting Dio? retryDio,
+    @visibleForTesting Duration stalePairGrace = const Duration(seconds: 30),
   }) : _tokenStorage = tokenStorage,
        _authNotifier = authNotifier,
        _dio = dio,
        _refreshDioOverride = refreshDio,
-       _retryDioOverride = retryDio;
+       _retryDioOverride = retryDio,
+       _stalePairGrace = stalePairGrace;
 
   final AuthTokenStorage _tokenStorage;
   final AuthStateNotifier _authNotifier;
@@ -69,6 +78,11 @@ class AuthInterceptor extends QueuedInterceptor {
 
   final Dio? _refreshDioOverride;
   final Dio? _retryDioOverride;
+
+  /// Сколько ждать, прежде чем стереть из хранилища пару с отклонённым
+  /// refresh: за это время другая вкладка, ротирующая тот же refresh, успеет
+  /// записать новую пару (см. [_refreshAndRetry]).
+  final Duration _stalePairGrace;
 
   /// `/auth/refresh`: без интерсепторов, конверт разворачивается вручную
   /// (см. [_refreshTokens]). Создаётся при первом refresh, когда настройки
@@ -203,10 +217,25 @@ class AuthInterceptor extends QueuedInterceptor {
         return handler.next(err);
       }
       final latestAccessToken = _tokenStorage.accessToken;
-      if (_tokenStorage.refreshToken != refreshToken &&
-          latestAccessToken != null) {
+      if (_tokenStorage.refreshToken == refreshToken) {
+        // В хранилище тот же отклонённый refresh. Его может прямо сейчас
+        // ротировать другая вкладка: сервер принял её запрос раньше нашего,
+        // а пару она ещё не записала. `clearTokens` стёр бы её будущую пару
+        // и разлогинил бы обе вкладки, поэтому выходит только эта. Если пара
+        // так и не сменится (refresh действительно отозван), её сотрёт
+        // отложенная проверка.
+        _tokenStorage.forgetSession();
+        _authNotifier.setState(const AuthState.unauthenticated());
+        _scheduleStalePairRemoval(
+          accessToken: latestAccessToken,
+          refreshToken: refreshToken,
+        );
+        return handler.next(err);
+      }
+      if (latestAccessToken != null) {
         return _retry(err, handler, latestAccessToken);
       }
+      // Хранилище опустело: другая вкладка вышла.
       await _handleAuthFailure();
       return handler.next(err);
     } catch (invalidResponse) {
@@ -251,7 +280,30 @@ class AuthInterceptor extends QueuedInterceptor {
       // а не роняем `onError`: исключение из него оставило бы очередь
       // QueuedInterceptor без завершения.
     }
+    // Пока пара записывалась, вкладка могла выйти или войти заново:
+    // запрос прошлой сессии не повторяем, её refresh отзываем.
+    if (_tokenStorage.sessionGeneration != generation) {
+      await _revoke(tokens.$2);
+      return handler.next(err);
+    }
     return _retry(err, handler, tokens.$1);
+  }
+
+  /// Через [_stalePairGrace] стирает из хранилища пару с отклонённым
+  /// [refreshToken], если её так никто и не сменил.
+  void _scheduleStalePairRemoval({
+    required String? accessToken,
+    required String refreshToken,
+  }) {
+    unawaited(
+      Future<void>.delayed(
+        _stalePairGrace,
+        () => _tokenStorage.removeStalePair(
+          accessToken: accessToken,
+          refreshToken: refreshToken,
+        ),
+      ).catchError((Object _) {}),
+    );
   }
 
   /// Сверяет кэш с общим хранилищем. `false` — запрос надо завершить

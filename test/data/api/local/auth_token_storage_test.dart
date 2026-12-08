@@ -211,6 +211,10 @@ void main() {
       final x1 = testJwt('user-x', '1');
       final x2 = testJwt('user-x', '2');
       final y1 = testJwt('user-y', '1');
+      final r1 = testJwt('user-x', 'r1');
+      final r2 = testJwt('user-x', 'r2');
+      final r3 = testJwt('user-x', 'r3');
+      final ry = testJwt('user-y', 'r1');
 
       Future<AuthTokenStorage> storageWith(
         String? access,
@@ -239,18 +243,18 @@ void main() {
       test(
         'подхватывает пару того же пользователя от другой вкладки',
         () async {
-          final storage = await storageWith(x1, 'R1');
+          final storage = await storageWith(x1, r1);
 
-          storageNowHolds(x2, 'R2');
+          storageNowHolds(x2, r2);
 
           expect(await storage.reload(), TokenReloadResult.synced);
           expect(storage.accessToken, x2);
-          expect(storage.refreshToken, 'R2');
+          expect(storage.refreshToken, r2);
         },
       );
 
       test('другая вкладка вышла — кэш пуст', () async {
-        final storage = await storageWith(x1, 'R1');
+        final storage = await storageWith(x1, r1);
 
         storageNowHolds(null, null);
 
@@ -261,20 +265,20 @@ void main() {
       test(
         'пара другого пользователя — foreignSession, кэш не тронут',
         () async {
-          final storage = await storageWith(x1, 'R1');
+          final storage = await storageWith(x1, r1);
 
-          storageNowHolds(y1, 'RY');
+          storageNowHolds(y1, ry);
 
           expect(await storage.reload(), TokenReloadResult.foreignSession);
           expect(storage.accessToken, x1);
-          expect(storage.refreshToken, 'R1');
+          expect(storage.refreshToken, r1);
         },
       );
 
       test('нечитаемый токен считается чужим', () async {
-        final storage = await storageWith(x1, 'R1');
+        final storage = await storageWith(x1, r1);
 
-        storageNowHolds('opaque', 'R2');
+        storageNowHolds('opaque', r2);
 
         expect(await storage.reload(), TokenReloadResult.foreignSession);
         expect(storage.accessToken, x1);
@@ -283,14 +287,14 @@ void main() {
       test('вкладка без сессии чужую пару не подхватывает', () async {
         final storage = await storageWith(null, null);
 
-        storageNowHolds(x1, 'R1');
+        storageNowHolds(x1, r1);
 
         expect(await storage.reload(), TokenReloadResult.foreignSession);
         expect(storage.hasTokens, isFalse);
       });
 
       test('сбой чтения оставляет кэш', () async {
-        final storage = await storageWith(x1, 'R1');
+        final storage = await storageWith(x1, r1);
 
         when(
           () => secure.read(key: _accessKey),
@@ -298,7 +302,7 @@ void main() {
 
         expect(await storage.reload(), TokenReloadResult.keptCache);
         expect(storage.accessToken, x1);
-        expect(storage.refreshToken, 'R1');
+        expect(storage.refreshToken, r1);
       });
 
       test('legacy-фолбэк (перенос не удался) — кэш не затирается', () async {
@@ -321,7 +325,7 @@ void main() {
       // отозвал. Откат кэша на неё разлогинил бы на следующем 401.
       test('запись не удалась → кэш — источник правды до следующей '
           'успешной записи', () async {
-        final storage = await storageWith(x1, 'R1');
+        final storage = await storageWith(x1, r1);
         when(
           () => secure.write(
             key: any(named: 'key'),
@@ -330,13 +334,13 @@ void main() {
         ).thenThrow(Exception('QuotaExceededError'));
 
         await expectLater(
-          storage.saveTokens(accessToken: x2, refreshToken: 'R2'),
+          storage.saveTokens(accessToken: x2, refreshToken: r2),
           throwsException,
         );
 
         expect(await storage.reload(), TokenReloadResult.keptCache);
         expect(storage.accessToken, x2);
-        expect(storage.refreshToken, 'R2');
+        expect(storage.refreshToken, r2);
 
         // Запись снова работает — хранилище опять источник правды.
         when(
@@ -345,17 +349,17 @@ void main() {
             value: any(named: 'value'),
           ),
         ).thenAnswer((_) async {});
-        await storage.saveTokens(accessToken: x2, refreshToken: 'R2');
-        storageNowHolds(testJwt('user-x', '3'), 'R3');
+        await storage.saveTokens(accessToken: x2, refreshToken: r2);
+        storageNowHolds(testJwt('user-x', '3'), r3);
 
         expect(await storage.reload(), TokenReloadResult.synced);
-        expect(storage.refreshToken, 'R3');
+        expect(storage.refreshToken, r3);
       });
 
       test(
         'удаление не удалось → reload не возвращает вышедшую сессию',
         () async {
-          final storage = await storageWith(x1, 'R1');
+          final storage = await storageWith(x1, r1);
           when(
             () => secure.delete(key: any(named: 'key')),
           ).thenThrow(Exception('storage error'));
@@ -368,18 +372,174 @@ void main() {
       );
 
       test('кэш сменился, пока шло чтение, — не перезаписывается', () async {
-        final storage = await storageWith(x1, 'R1');
+        final storage = await storageWith(x1, r1);
         final gate = Completer<String?>();
         when(() => secure.read(key: _accessKey)).thenAnswer((_) => gate.future);
 
         final reload = storage.reload();
         // Пока reload ждёт хранилище, эта вкладка ротировала пару.
-        await storage.saveTokens(accessToken: x2, refreshToken: 'R2');
+        await storage.saveTokens(accessToken: x2, refreshToken: r2);
         gate.complete(x1);
 
         expect(await reload, TokenReloadResult.keptCache);
         expect(storage.accessToken, x2);
-        expect(storage.refreshToken, 'R2');
+        expect(storage.refreshToken, r2);
+      });
+
+      // Повторное ревью авторизации, п.3.
+      test('хранилище без access считается пустым, даже если там refresh '
+          'другого пользователя', () async {
+        final storage = await storageWith(x1, r1);
+
+        storageNowHolds(null, ry);
+
+        expect(await storage.reload(), TokenReloadResult.synced);
+        expect(storage.accessToken, isNull);
+        expect(storage.refreshToken, isNull);
+      });
+
+      test('access без refresh — пара как раз пишется, кэш остаётся', () async {
+        final storage = await storageWith(x1, r1);
+
+        storageNowHolds(x2, null);
+
+        expect(await storage.reload(), TokenReloadResult.keptCache);
+        expect(storage.accessToken, x1);
+        expect(storage.refreshToken, r1);
+      });
+
+      test('refresh другого пользователя — foreignSession', () async {
+        final storage = await storageWith(x1, r1);
+
+        storageNowHolds(x2, ry);
+
+        expect(await storage.reload(), TokenReloadResult.foreignSession);
+        expect(storage.accessToken, x1);
+        expect(storage.refreshToken, r1);
+      });
+
+      test('нечитаемый refresh считается чужим', () async {
+        final storage = await storageWith(x1, r1);
+
+        storageNowHolds(x2, 'opaque');
+
+        expect(await storage.reload(), TokenReloadResult.foreignSession);
+        expect(storage.refreshToken, r1);
+      });
+    });
+
+    // Повторное ревью авторизации, п.1: на web `write` асинхронный (ключ и
+    // шифрование, затем `setItem`), а `delete` — синхронный `removeItem`.
+    group('очередь мутаций хранилища', () {
+      final x1 = testJwt('user-x', '1');
+      final x2 = testJwt('user-x', '2');
+      final r1 = testJwt('user-x', 'r1');
+      final r2 = testJwt('user-x', 'r2');
+      late Map<String, String> store;
+      late Completer<void> writeGate;
+      late Completer<void> writeStarted;
+
+      setUp(() {
+        store = {_accessKey: x1, _refreshKey: r1};
+        writeGate = Completer<void>();
+        writeStarted = Completer<void>();
+        when(
+          () => secure.read(key: any(named: 'key')),
+        ).thenAnswer((inv) async => store[inv.namedArguments[#key] as String]);
+        when(
+          () => secure.write(
+            key: any(named: 'key'),
+            value: any(named: 'value'),
+          ),
+        ).thenAnswer((inv) async {
+          if (!writeStarted.isCompleted) writeStarted.complete();
+          await writeGate.future;
+          await Future<void>.delayed(Duration.zero);
+          store[inv.namedArguments[#key] as String] =
+              inv.namedArguments[#value] as String;
+        });
+        when(() => secure.delete(key: any(named: 'key'))).thenAnswer((
+          inv,
+        ) async {
+          store.remove(inv.namedArguments[#key] as String);
+        });
+      });
+
+      Future<AuthTokenStorage> openTab() async {
+        final (storage, _) = await buildStorage({});
+        await storage.init();
+        return storage;
+      }
+
+      test('выход во время записи пары → ключи удаляются после неё, пара не '
+          'остаётся', () async {
+        final storage = await openTab();
+
+        final save = storage.saveTokens(accessToken: x2, refreshToken: r2);
+        await writeStarted.future;
+        final clear = storage.clearTokens();
+        // Вкладка вышла сразу, не дожидаясь записи.
+        expect(storage.hasTokens, isFalse);
+        writeGate.complete();
+        await save;
+        await clear;
+
+        expect(store, isEmpty);
+        expect(storage.hasTokens, isFalse);
+      });
+
+      test('пока мутация идёт, reload не трогает кэш', () async {
+        final storage = await openTab();
+
+        final save = storage.saveTokens(accessToken: x2, refreshToken: r2);
+        await writeStarted.future;
+
+        expect(await storage.reload(), TokenReloadResult.keptCache);
+        expect(storage.accessToken, x2);
+        writeGate.complete();
+        await save;
+        expect(await storage.reload(), TokenReloadResult.synced);
+        expect(store, {_accessKey: x2, _refreshKey: r2});
+      });
+
+      test('сбой записи не останавливает очередь', () async {
+        final storage = await openTab();
+        when(
+          () => secure.write(
+            key: any(named: 'key'),
+            value: any(named: 'value'),
+          ),
+        ).thenThrow(Exception('QuotaExceededError'));
+
+        final save = storage.saveTokens(accessToken: x2, refreshToken: r2);
+        final clear = storage.clearTokens();
+
+        await expectLater(save, throwsException);
+        await clear;
+        expect(store, isEmpty);
+        expect(await storage.reload(), TokenReloadResult.synced);
+      });
+
+      group('removeStalePair', () {
+        test('стирает пару, которую никто не сменил', () async {
+          final storage = await openTab();
+
+          await storage.removeStalePair(accessToken: x1, refreshToken: r1);
+
+          expect(store, isEmpty);
+        });
+
+        test('пару, записанную за это время другой вкладкой, не '
+            'трогает', () async {
+          final storage = await openTab();
+          store
+            ..[_accessKey] = x2
+            ..[_refreshKey] = r2;
+
+          await storage.removeStalePair(accessToken: x1, refreshToken: r1);
+
+          expect(store, {_accessKey: x2, _refreshKey: r2});
+        });
       });
     });
 

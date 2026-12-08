@@ -126,6 +126,7 @@ void main() {
         tokenStorage: tokens,
         authNotifier: authNotifier,
         dio: dio,
+        stalePairGrace: Duration.zero,
       ),
       ApiResponseInterceptor(),
       ApiErrorInterceptor(),
@@ -307,6 +308,8 @@ void main() {
 
       expect(apiError(result), isA<UnauthorizedException>());
       expect(authNotifier.isAuthenticated, isFalse);
+      // Пару с отклонённым refresh стирает отложенная проверка.
+      await pumpEventQueue();
       expect(localStorage, isEmpty);
     });
   });

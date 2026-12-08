@@ -276,6 +276,10 @@ void main() {
     // если `sub` совпадает.
     final a1 = testJwt('user-x', '1');
     final a2 = testJwt('user-x', '2');
+    // Refresh-токены — тоже JWT с `sub` (smenka_back, core/security.py).
+    final r1 = testJwt('user-x', 'r1');
+    final r2 = testJwt('user-x', 'r2');
+    final ry = testJwt('user-y', 'r1');
     late Map<String, String> localStorage;
     late _MockDio refreshDio;
 
@@ -295,6 +299,7 @@ void main() {
       dio: dio,
       retryDio: retryDio,
       refreshDio: refreshDio,
+      stalePairGrace: Duration.zero,
     );
 
     void stubRetrySucceeds() {
@@ -308,7 +313,7 @@ void main() {
 
     setUp(() {
       SharedPreferences.setMockInitialValues({});
-      localStorage = {_accessKey: a1, _refreshKey: 'R1'};
+      localStorage = {_accessKey: a1, _refreshKey: r1};
       refreshDio = _MockDio();
       stubRetrySucceeds();
     });
@@ -318,7 +323,7 @@ void main() {
       final tabA = await openTab();
       final tabB = await openTab();
       // Вкладка A ротировала пару, сервер отозвал R1; у B в памяти A1/R1.
-      await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
+      await tabA.saveTokens(accessToken: a2, refreshToken: r2);
 
       final handler = _MockErrorHandler();
       await interceptorFor(tabB).onError(
@@ -342,8 +347,8 @@ void main() {
       expect(retried.headers['Authorization'], 'Bearer $a2');
       verify(() => handler.resolve(any())).called(1);
       verifyNever(() => notifier.setState(any()));
-      expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
-      expect(tabB.refreshToken, 'R2');
+      expect(localStorage, {_accessKey: a2, _refreshKey: r2});
+      expect(tabB.refreshToken, r2);
     });
 
     test('refresh действительно отозван → выход, как раньше', () async {
@@ -362,7 +367,7 @@ void main() {
       verify(
         () => refreshDio.post<Map<String, dynamic>>(
           '/auth/refresh',
-          data: {'refresh_token': 'R1'},
+          data: {'refresh_token': r1},
         ),
       ).called(1);
       verify(
@@ -370,6 +375,10 @@ void main() {
       ).called(1);
       verify(() => handler.next(err)).called(1);
       verifyNever(() => retryDio.fetch<dynamic>(any()));
+      // В хранилище тот же отклонённый refresh: вкладка выходит сразу, а
+      // пару, которую никто не сменил, стирает отложенная проверка.
+      expect(tabB.hasTokens, isFalse);
+      await pumpEventQueue();
       expect(localStorage, isEmpty);
     });
 
@@ -384,7 +393,7 @@ void main() {
         ),
       ).thenAnswer((_) async {
         // Вкладка A успела первой: R1 отозван, наш refresh получает 401.
-        await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
+        await tabA.saveTokens(accessToken: a2, refreshToken: r2);
         throw _refreshRejected();
       });
 
@@ -400,7 +409,7 @@ void main() {
       expect(retried.headers['Authorization'], 'Bearer $a2');
       verify(() => handler.resolve(any())).called(1);
       verifyNever(() => notifier.setState(any()));
-      expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
+      expect(localStorage, {_accessKey: a2, _refreshKey: r2});
     });
 
     test('очередь 401 в одной вкладке → одна ротация, остальные повторяются '
@@ -411,7 +420,7 @@ void main() {
           '/auth/refresh',
           data: any(named: 'data'),
         ),
-      ).thenAnswer((_) async => _refreshResponse(a2, 'R2'));
+      ).thenAnswer((_) async => _refreshResponse(a2, r2));
       final interceptor = interceptorFor(tab);
 
       // QueuedInterceptor отдаёт ошибки по одной — как здесь.
@@ -444,7 +453,7 @@ void main() {
       () async {
         final tabA = await openTab();
         final tabB = await openTab();
-        await tabA.saveTokens(accessToken: a2, refreshToken: 'R2');
+        await tabA.saveTokens(accessToken: a2, refreshToken: r2);
         final retryError = _dioError('/shifts', statusCode: 500);
         when(() => retryDio.fetch<dynamic>(any())).thenThrow(retryError);
 
@@ -456,7 +465,7 @@ void main() {
 
         verify(() => handler.next(retryError)).called(1);
         verifyNever(() => notifier.setState(any()));
-        expect(localStorage, {_accessKey: a2, _refreshKey: 'R2'});
+        expect(localStorage, {_accessKey: a2, _refreshKey: r2});
       },
     );
 
@@ -469,7 +478,7 @@ void main() {
       final y1 = testJwt('user-y', '1');
       localStorage
         ..[_accessKey] = y1
-        ..[_refreshKey] = 'RY';
+        ..[_refreshKey] = ry;
 
       final err = _dioError('/shifts/start', statusCode: 401, accessToken: a1);
       final handler = _MockErrorHandler();
@@ -487,7 +496,7 @@ void main() {
         () => notifier.setState(const AuthState.unauthenticated()),
       ).called(1);
       // Сессия Y другой вкладки цела, вкладка A свою забыла.
-      expect(localStorage, {_accessKey: y1, _refreshKey: 'RY'});
+      expect(localStorage, {_accessKey: y1, _refreshKey: ry});
       expect(tabA.hasTokens, isFalse);
     });
 
@@ -511,7 +520,7 @@ void main() {
       final tab = await openTab();
       final sentInSession = tab.sessionGeneration;
       await tab.clearTokens();
-      await tab.beginSession(accessToken: a2, refreshToken: 'R2');
+      await tab.beginSession(accessToken: a2, refreshToken: r2);
 
       final err = _dioError(
         '/shifts',

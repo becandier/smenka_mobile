@@ -26,6 +26,9 @@ void main() {
   final x1 = testJwt('user-x', '1');
   final x2 = testJwt('user-x', '2');
   final y1 = testJwt('user-y', '1');
+  final r1 = testJwt('user-x', 'r1');
+  final r2 = testJwt('user-x', 'r2');
+  final ry = testJwt('user-y', 'r1');
 
   late Map<String, String> localStorage;
   late _MockAuthDataSource dataSource;
@@ -35,7 +38,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    localStorage = {_accessKey: x1, _refreshKey: 'R1'};
+    localStorage = {_accessKey: x1, _refreshKey: r1};
     final secure = _MockSecureStorage();
     when(() => secure.read(key: any(named: 'key'))).thenAnswer(
       (inv) async => localStorage[inv.namedArguments[#key] as String],
@@ -75,7 +78,7 @@ void main() {
       final result = await repository.logout();
 
       expect(result, isA<TaskSuccess<void>>());
-      verify(() => dataSource.logout(refreshToken: 'R1')).called(1);
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
       expect(localStorage, isEmpty);
       expect(tokens.hasTokens, isFalse);
       expect(authNotifier.isAuthenticated, isFalse);
@@ -85,12 +88,12 @@ void main() {
         'устаревший из кэша', () async {
       localStorage
         ..[_accessKey] = x2
-        ..[_refreshKey] = 'R2';
+        ..[_refreshKey] = r2;
 
       await repository.logout();
 
-      verify(() => dataSource.logout(refreshToken: 'R2')).called(1);
-      verifyNever(() => dataSource.logout(refreshToken: 'R1'));
+      verify(() => dataSource.logout(refreshToken: r2)).called(1);
+      verifyNever(() => dataSource.logout(refreshToken: r1));
       expect(localStorage, isEmpty);
       expect(authNotifier.isAuthenticated, isFalse);
     });
@@ -99,14 +102,14 @@ void main() {
         'вкладка забывает свою', () async {
       localStorage
         ..[_accessKey] = y1
-        ..[_refreshKey] = 'RY';
+        ..[_refreshKey] = ry;
 
       await repository.logout();
 
       // Отзывается сессия X этой вкладки, пара Y не тронута.
-      verify(() => dataSource.logout(refreshToken: 'R1')).called(1);
-      verifyNever(() => dataSource.logout(refreshToken: 'RY'));
-      expect(localStorage, {_accessKey: y1, _refreshKey: 'RY'});
+      verify(() => dataSource.logout(refreshToken: r1)).called(1);
+      verifyNever(() => dataSource.logout(refreshToken: ry));
+      expect(localStorage, {_accessKey: y1, _refreshKey: ry});
       expect(tokens.hasTokens, isFalse);
       expect(authNotifier.isAuthenticated, isFalse);
     });
@@ -150,18 +153,15 @@ void main() {
         password: any(named: 'password'),
       ),
     ).thenAnswer(
-      (_) async => AuthTokenDto(
-        accessToken: y1,
-        refreshToken: 'RY',
-        tokenType: 'bearer',
-      ),
+      (_) async =>
+          AuthTokenDto(accessToken: y1, refreshToken: ry, tokenType: 'bearer'),
     );
     final generationBefore = tokens.sessionGeneration;
 
     await repository.login(login: 'y@example.com', password: 'secret');
 
     expect(tokens.sessionGeneration, generationBefore + 1);
-    expect(localStorage, {_accessKey: y1, _refreshKey: 'RY'});
+    expect(localStorage, {_accessKey: y1, _refreshKey: ry});
     expect(authNotifier.isAuthenticated, isTrue);
   });
 }
