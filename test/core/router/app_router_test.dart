@@ -137,4 +137,29 @@ void main() {
           "'/checklist-fill/:shiftId/:instanceId').",
     );
   });
+
+  // Ревью №5: после F5 на прямой ссылке args роута нет, страница собирается
+  // из URL. organizationId (нужен для загрузки фото) должен приходить из
+  // query, иначе обязательное фото не заполнить.
+  test('organizationId у ChecklistFillPage — query-параметр', () {
+    final page = File(
+      'lib/pages/checklist_fill/view/checklist_fill_page.dart',
+    ).readAsStringSync();
+    expect(
+      page.contains(RegExp(r'@queryParam\s+this\.organizationId')),
+      isTrue,
+      reason: 'ChecklistFillPage.organizationId должен быть @queryParam',
+    );
+
+    final generated = File(
+      'lib/core/router/app_router.gr.dart',
+    ).readAsStringSync();
+    expect(
+      generated.contains(
+        "organizationId: queryParams.optString('organizationId')",
+      ),
+      isTrue,
+      reason: 'make gen: ChecklistFillRoute читает organizationId из URL',
+    );
+  });
 }

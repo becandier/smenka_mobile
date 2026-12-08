@@ -32,7 +32,7 @@ class ChecklistFillPage extends StatelessWidget {
   const ChecklistFillPage({
     @pathParam required this.shiftId,
     @pathParam required this.instanceId,
-    this.organizationId,
+    @queryParam this.organizationId,
     this.readOnly = false,
     super.key,
   });
@@ -42,6 +42,11 @@ class ChecklistFillPage extends StatelessWidget {
 
   /// Организация смены — нужна для загрузки фото (`POST /files`). `null` на
   /// чужой/завершённой смене (read-only) допустим: мутации скрыты.
+  ///
+  /// Query-параметр (`?organizationId=`): переживает перезагрузку страницы на
+  /// web — без него после F5 на прямой ссылке (уведомление, будущий
+  /// `web_push`) фото, в том числе обязательное, не загрузить
+  /// (checklist_notifications).
   final String? organizationId;
 
   /// Только просмотр (без редактирования пунктов и фото) — деталь чужой или
@@ -122,6 +127,17 @@ class _ChecklistFillView extends StatelessWidget {
       ],
       child: Scaffold(
         appBar: AppBar(
+          // Прямой вход по ссылке (F5 на `/checklist-fill/...`, переход из
+          // `web_push`): под экраном нет стека и стандартной «назад» не будет —
+          // даём выход на главную.
+          leading: context.router.canPop()
+              ? null
+              : IconButton(
+                  tooltip: l10n.close,
+                  icon: const Icon(Icons.close),
+                  onPressed: () =>
+                      context.router.root.replaceAll([const MainRouterRoute()]),
+                ),
           title: BlocBuilder<ChecklistFillCubit, ChecklistFillState>(
             buildWhen: (p, c) => p.instance.data?.name != c.instance.data?.name,
             builder: (context, state) =>
