@@ -174,7 +174,8 @@ void main() {
   // с root (лента, web push), пушат пикер «Свой период» через
   // `context.router` — это root. Без регистрации пикера у root auto_route
   // через buildPathTo кладёт второй шелл `MainRouterRoute` (URL
-  // `/history/date-range`): пикера не видно, Future не завершается.
+  // `/history/date-range`): после «Применить» период до экрана не доходит,
+  // пользователь оказывается на главной второго шелла (проверено в web).
   // Регистрация — модальная, как во вкладке history.
   test('DateRangePickerRoute зарегистрирован у root модальным bottom '
       'sheet', () {

@@ -99,8 +99,10 @@ class AppRouter extends RootStackRouter {
     // `MyAdjustmentsRoute`): страница пушит пикер через `context.router`, а
     // с root это root. Без регистрации здесь auto_route строит путь через
     // buildPathTo и кладёт второй шелл `MainRouterRoute` с пикером во
-    // вкладке history: пикера не видно, Future не завершается. Путь
-    // отличается от табовых (`history/date-range`, `<org-base>/date-range`).
+    // вкладке history (`/history/date-range`): после «Применить» период до
+    // экрана не доходит, пользователь оказывается на главной второго шелла,
+    // экран и лента теряются. Путь отличается от табовых
+    // (`history/date-range`, `<org-base>/date-range`).
     CustomRoute<DateRangePickerResult?>(
       path: '/date-range',
       page: DateRangePickerRoute.page,
