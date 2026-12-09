@@ -90,9 +90,11 @@ class AppRouter extends RootStackRouter {
     // Дубли-регистрации у root (как ShiftChecklistsRoute/ChecklistFillRoute
     // выше у нескольких родителей): нужны для перехода из уведомлений
     // `shift_manual_changed`/`payroll_adjustment_changed` (manual_time_entry)
-    // — там нет орг-таба в контексте, из которого обычно пушатся эти экраны.
+    // и `penalty_changed` (penalty_notifications) — там нет орг-таба в
+    // контексте, из которого обычно пушатся эти экраны.
     AutoRoute(page: ShiftDetailRoute.page, path: '/shift-detail'),
     AutoRoute(page: MyAdjustmentsRoute.page, path: '/my-adjustments/:orgId'),
+    AutoRoute(page: MyPenaltiesRoute.page, path: '/my-penalties/:orgId'),
     // Заполнение чек-листа из уведомления `checklist_reminder`
     // (checklist_notifications). Путь отличается от табового
     // `shifts/:shiftId/checklists/:instanceId`: таб «Смена» смонтирован на

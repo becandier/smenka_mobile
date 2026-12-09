@@ -138,6 +138,35 @@ void main() {
     );
   });
 
+  // penalty_notifications: тап по `penalty_changed` в ленте или по web push
+  // пушит `MyPenaltiesRoute` через `context.router.root` — как и для
+  // `MyAdjustmentsRoute`, без регистрации у root push молча не найдёт
+  // маршрут (во вкладке history он есть, но root туда не спускается).
+  // `orgId` — `@pathParam` у `MyPenaltiesPage`, переживает F5.
+  test('MyPenaltiesRoute зарегистрирован у root для уведомлений', () {
+    final source = File('lib/core/router/app_router.dart').readAsStringSync();
+    final pattern = RegExp(
+      r'AutoRoute\(\s*page:\s*MyPenaltiesRoute\.page,\s*'
+      r"path:\s*'/my-penalties/:orgId',?\s*\)",
+    );
+    expect(
+      source.contains(pattern),
+      isTrue,
+      reason:
+          'У root должен быть AutoRoute(page: MyPenaltiesRoute.page, path: '
+          "'/my-penalties/:orgId').",
+    );
+
+    final page = File(
+      'lib/pages/my_penalties/view/my_penalties_page.dart',
+    ).readAsStringSync();
+    expect(
+      page.contains(RegExp(r'@pathParam\s+required\s+this\.orgId')),
+      isTrue,
+      reason: 'MyPenaltiesPage.orgId должен приходить из пути (:orgId)',
+    );
+  });
+
   // Ревью №5: после F5 на прямой ссылке args роута нет, страница собирается
   // из URL. organizationId (нужен для загрузки фото) должен приходить из
   // query, иначе обязательное фото не заполнить.
