@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$NotificationDto {
 
- String get id; String get type; String get title; bool get isRead; DateTime get createdAt; String? get body; Map<String, dynamic>? get payload;
+ String get id; String get type; String get title; bool get isRead; DateTime get createdAt; String? get body; String? get organizationId; Map<String, dynamic>? get payload;
 /// Create a copy of NotificationDto
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,16 +28,16 @@ $NotificationDtoCopyWith<NotificationDto> get copyWith => _$NotificationDtoCopyW
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is NotificationDto&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&const DeepCollectionEquality().equals(other.payload, payload));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is NotificationDto&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&(identical(other.organizationId, organizationId) || other.organizationId == organizationId)&&const DeepCollectionEquality().equals(other.payload, payload));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,const DeepCollectionEquality().hash(payload));
+int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,organizationId,const DeepCollectionEquality().hash(payload));
 
 @override
 String toString() {
-  return 'NotificationDto(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, payload: $payload)';
+  return 'NotificationDto(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, organizationId: $organizationId, payload: $payload)';
 }
 
 
@@ -48,7 +48,7 @@ abstract mixin class $NotificationDtoCopyWith<$Res>  {
   factory $NotificationDtoCopyWith(NotificationDto value, $Res Function(NotificationDto) _then) = _$NotificationDtoCopyWithImpl;
 @useResult
 $Res call({
- String id, String type, String title, bool isRead, DateTime createdAt, String? body, Map<String, dynamic>? payload
+ String id, String type, String title, bool isRead, DateTime createdAt, String? body, String? organizationId, Map<String, dynamic>? payload
 });
 
 
@@ -65,7 +65,7 @@ class _$NotificationDtoCopyWithImpl<$Res>
 
 /// Create a copy of NotificationDto
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? payload = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? organizationId = freezed,Object? payload = freezed,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -73,6 +73,7 @@ as String,title: null == title ? _self.title : title // ignore: cast_nullable_to
 as String,isRead: null == isRead ? _self.isRead : isRead // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,body: freezed == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String?,organizationId: freezed == organizationId ? _self.organizationId : organizationId // ignore: cast_nullable_to_non_nullable
 as String?,payload: freezed == payload ? _self.payload : payload // ignore: cast_nullable_to_non_nullable
 as Map<String, dynamic>?,
   ));
@@ -159,10 +160,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _NotificationDto() when $default != null:
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   return orElse();
 
 }
@@ -180,10 +181,10 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)  $default,) {final _that = this;
 switch (_that) {
 case _NotificationDto():
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -200,10 +201,10 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)?  $default,) {final _that = this;
 switch (_that) {
 case _NotificationDto() when $default != null:
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   return null;
 
 }
@@ -215,7 +216,7 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 
 @JsonSerializable(fieldRename: FieldRename.snake)
 class _NotificationDto implements NotificationDto {
-  const _NotificationDto({required this.id, required this.type, required this.title, required this.isRead, required this.createdAt, this.body, final  Map<String, dynamic>? payload}): _payload = payload;
+  const _NotificationDto({required this.id, required this.type, required this.title, required this.isRead, required this.createdAt, this.body, this.organizationId, final  Map<String, dynamic>? payload}): _payload = payload;
   factory _NotificationDto.fromJson(Map<String, dynamic> json) => _$NotificationDtoFromJson(json);
 
 @override final  String id;
@@ -224,6 +225,7 @@ class _NotificationDto implements NotificationDto {
 @override final  bool isRead;
 @override final  DateTime createdAt;
 @override final  String? body;
+@override final  String? organizationId;
  final  Map<String, dynamic>? _payload;
 @override Map<String, dynamic>? get payload {
   final value = _payload;
@@ -247,16 +249,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _NotificationDto&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&const DeepCollectionEquality().equals(other._payload, _payload));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _NotificationDto&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&(identical(other.organizationId, organizationId) || other.organizationId == organizationId)&&const DeepCollectionEquality().equals(other._payload, _payload));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,const DeepCollectionEquality().hash(_payload));
+int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,organizationId,const DeepCollectionEquality().hash(_payload));
 
 @override
 String toString() {
-  return 'NotificationDto(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, payload: $payload)';
+  return 'NotificationDto(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, organizationId: $organizationId, payload: $payload)';
 }
 
 
@@ -267,7 +269,7 @@ abstract mixin class _$NotificationDtoCopyWith<$Res> implements $NotificationDto
   factory _$NotificationDtoCopyWith(_NotificationDto value, $Res Function(_NotificationDto) _then) = __$NotificationDtoCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String type, String title, bool isRead, DateTime createdAt, String? body, Map<String, dynamic>? payload
+ String id, String type, String title, bool isRead, DateTime createdAt, String? body, String? organizationId, Map<String, dynamic>? payload
 });
 
 
@@ -284,7 +286,7 @@ class __$NotificationDtoCopyWithImpl<$Res>
 
 /// Create a copy of NotificationDto
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? payload = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? organizationId = freezed,Object? payload = freezed,}) {
   return _then(_NotificationDto(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -292,6 +294,7 @@ as String,title: null == title ? _self.title : title // ignore: cast_nullable_to
 as String,isRead: null == isRead ? _self.isRead : isRead // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,body: freezed == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String?,organizationId: freezed == organizationId ? _self.organizationId : organizationId // ignore: cast_nullable_to_non_nullable
 as String?,payload: freezed == payload ? _self._payload : payload // ignore: cast_nullable_to_non_nullable
 as Map<String, dynamic>?,
   ));

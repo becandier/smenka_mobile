@@ -9,6 +9,7 @@ extension NotificationMapper on NotificationDto {
       type: type,
       title: title,
       body: body,
+      organizationId: organizationId,
       payload: payload,
       isRead: isRead,
       createdAt: createdAt,

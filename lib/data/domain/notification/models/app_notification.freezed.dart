@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$AppNotification {
 
- String get id; String get type; String get title; bool get isRead; DateTime get createdAt; String? get body; Map<String, dynamic>? get payload;
+ String get id; String get type; String get title; bool get isRead; DateTime get createdAt; String? get body; String? get organizationId; Map<String, dynamic>? get payload;
 /// Create a copy of AppNotification
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -25,16 +25,16 @@ $AppNotificationCopyWith<AppNotification> get copyWith => _$AppNotificationCopyW
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is AppNotification&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&const DeepCollectionEquality().equals(other.payload, payload));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is AppNotification&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&(identical(other.organizationId, organizationId) || other.organizationId == organizationId)&&const DeepCollectionEquality().equals(other.payload, payload));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,const DeepCollectionEquality().hash(payload));
+int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,organizationId,const DeepCollectionEquality().hash(payload));
 
 @override
 String toString() {
-  return 'AppNotification(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, payload: $payload)';
+  return 'AppNotification(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, organizationId: $organizationId, payload: $payload)';
 }
 
 
@@ -45,7 +45,7 @@ abstract mixin class $AppNotificationCopyWith<$Res>  {
   factory $AppNotificationCopyWith(AppNotification value, $Res Function(AppNotification) _then) = _$AppNotificationCopyWithImpl;
 @useResult
 $Res call({
- String id, String type, String title, bool isRead, DateTime createdAt, String? body, Map<String, dynamic>? payload
+ String id, String type, String title, bool isRead, DateTime createdAt, String? body, String? organizationId, Map<String, dynamic>? payload
 });
 
 
@@ -62,7 +62,7 @@ class _$AppNotificationCopyWithImpl<$Res>
 
 /// Create a copy of AppNotification
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? payload = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? organizationId = freezed,Object? payload = freezed,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -70,6 +70,7 @@ as String,title: null == title ? _self.title : title // ignore: cast_nullable_to
 as String,isRead: null == isRead ? _self.isRead : isRead // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,body: freezed == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String?,organizationId: freezed == organizationId ? _self.organizationId : organizationId // ignore: cast_nullable_to_non_nullable
 as String?,payload: freezed == payload ? _self.payload : payload // ignore: cast_nullable_to_non_nullable
 as Map<String, dynamic>?,
   ));
@@ -156,10 +157,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _AppNotification() when $default != null:
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   return orElse();
 
 }
@@ -177,10 +178,10 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)  $default,) {final _that = this;
 switch (_that) {
 case _AppNotification():
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -197,10 +198,10 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  Map<String, dynamic>? payload)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String type,  String title,  bool isRead,  DateTime createdAt,  String? body,  String? organizationId,  Map<String, dynamic>? payload)?  $default,) {final _that = this;
 switch (_that) {
 case _AppNotification() when $default != null:
-return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.payload);case _:
+return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_that.body,_that.organizationId,_that.payload);case _:
   return null;
 
 }
@@ -212,7 +213,7 @@ return $default(_that.id,_that.type,_that.title,_that.isRead,_that.createdAt,_th
 
 
 class _AppNotification implements AppNotification {
-  const _AppNotification({required this.id, required this.type, required this.title, required this.isRead, required this.createdAt, this.body, final  Map<String, dynamic>? payload}): _payload = payload;
+  const _AppNotification({required this.id, required this.type, required this.title, required this.isRead, required this.createdAt, this.body, this.organizationId, final  Map<String, dynamic>? payload}): _payload = payload;
   
 
 @override final  String id;
@@ -221,6 +222,7 @@ class _AppNotification implements AppNotification {
 @override final  bool isRead;
 @override final  DateTime createdAt;
 @override final  String? body;
+@override final  String? organizationId;
  final  Map<String, dynamic>? _payload;
 @override Map<String, dynamic>? get payload {
   final value = _payload;
@@ -241,16 +243,16 @@ _$AppNotificationCopyWith<_AppNotification> get copyWith => __$AppNotificationCo
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AppNotification&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&const DeepCollectionEquality().equals(other._payload, _payload));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _AppNotification&&(identical(other.id, id) || other.id == id)&&(identical(other.type, type) || other.type == type)&&(identical(other.title, title) || other.title == title)&&(identical(other.isRead, isRead) || other.isRead == isRead)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt)&&(identical(other.body, body) || other.body == body)&&(identical(other.organizationId, organizationId) || other.organizationId == organizationId)&&const DeepCollectionEquality().equals(other._payload, _payload));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,const DeepCollectionEquality().hash(_payload));
+int get hashCode => Object.hash(runtimeType,id,type,title,isRead,createdAt,body,organizationId,const DeepCollectionEquality().hash(_payload));
 
 @override
 String toString() {
-  return 'AppNotification(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, payload: $payload)';
+  return 'AppNotification(id: $id, type: $type, title: $title, isRead: $isRead, createdAt: $createdAt, body: $body, organizationId: $organizationId, payload: $payload)';
 }
 
 
@@ -261,7 +263,7 @@ abstract mixin class _$AppNotificationCopyWith<$Res> implements $AppNotification
   factory _$AppNotificationCopyWith(_AppNotification value, $Res Function(_AppNotification) _then) = __$AppNotificationCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String type, String title, bool isRead, DateTime createdAt, String? body, Map<String, dynamic>? payload
+ String id, String type, String title, bool isRead, DateTime createdAt, String? body, String? organizationId, Map<String, dynamic>? payload
 });
 
 
@@ -278,7 +280,7 @@ class __$AppNotificationCopyWithImpl<$Res>
 
 /// Create a copy of AppNotification
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? payload = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? type = null,Object? title = null,Object? isRead = null,Object? createdAt = null,Object? body = freezed,Object? organizationId = freezed,Object? payload = freezed,}) {
   return _then(_AppNotification(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,type: null == type ? _self.type : type // ignore: cast_nullable_to_non_nullable
@@ -286,6 +288,7 @@ as String,title: null == title ? _self.title : title // ignore: cast_nullable_to
 as String,isRead: null == isRead ? _self.isRead : isRead // ignore: cast_nullable_to_non_nullable
 as bool,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,body: freezed == body ? _self.body : body // ignore: cast_nullable_to_non_nullable
+as String?,organizationId: freezed == organizationId ? _self.organizationId : organizationId // ignore: cast_nullable_to_non_nullable
 as String?,payload: freezed == payload ? _self._payload : payload // ignore: cast_nullable_to_non_nullable
 as Map<String, dynamic>?,
   ));

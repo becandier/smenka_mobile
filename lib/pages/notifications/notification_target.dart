@@ -12,14 +12,16 @@ import 'package:smenka_mobile/data/domain/checklist/models/_models.dart';
 import 'package:smenka_mobile/data/domain/notification/models/_models.dart';
 
 /// Известные значения `notification.type` (`backend.md` фич `notifications`,
-/// `employee_tests`, `manual_time_entry`, `checklist_notifications`).
+/// `employee_tests`, `manual_time_entry`, `checklist_notifications`,
+/// `penalty_notifications`).
 enum _NotificationType {
   testAssigned('test_assigned'),
   shiftManualChanged('shift_manual_changed'),
   payrollAdjustmentChanged('payroll_adjustment_changed'),
   checklistReminder('checklist_reminder'),
   checklistOverdue('checklist_overdue'),
-  checklistIncomplete('checklist_incomplete');
+  checklistIncomplete('checklist_incomplete'),
+  penaltyChanged('penalty_changed');
 
   const _NotificationType(this.value);
 
@@ -61,6 +63,13 @@ final class MyAdjustmentsTarget extends NotificationTarget {
   const MyAdjustmentsTarget();
 }
 
+/// «Мои штрафы» организации [orgId] (`penalty_changed`).
+final class MyPenaltiesTarget extends NotificationTarget {
+  const MyPenaltiesTarget({required this.orgId});
+
+  final String orgId;
+}
+
 /// Заполнение чек-листа в смене (`checklist_reminder`).
 final class ChecklistFillTarget extends NotificationTarget {
   const ChecklistFillTarget({
@@ -81,7 +90,8 @@ final class ChecklistFillTarget extends NotificationTarget {
 /// `null` — уведомление только отмечается прочитанным: незнакомый тип,
 /// информационный тип (`checklist_overdue`/`checklist_incomplete` — у
 /// руководителей в мобилке нет журнала чек-листов, текст целиком виден в
-/// карточке) или отсутствующий/битый payload.
+/// карточке), отсутствующий/битый payload или нет нужного
+/// `organization_id` (`penalty_changed`).
 NotificationTarget? resolveNotificationTarget(AppNotification notification) {
   final payload = notification.payload;
   switch (_NotificationType.fromValue(notification.type)) {
@@ -118,6 +128,13 @@ NotificationTarget? resolveNotificationTarget(AppNotification notification) {
         );
       }
       return null;
+    case _NotificationType.penaltyChanged:
+      // Организация — из самого уведомления (`organization_id`), payload её
+      // не несёт. Любое действие, включая `deleted`, ведёт в «Мои штрафы»:
+      // снятого штрафа там уже нет — это ожидаемо (`penalty_notifications`).
+      final organizationId = notification.organizationId;
+      if (organizationId == null || organizationId.isEmpty) return null;
+      return MyPenaltiesTarget(orgId: organizationId);
     case _NotificationType.checklistOverdue:
     case _NotificationType.checklistIncomplete:
     case null:

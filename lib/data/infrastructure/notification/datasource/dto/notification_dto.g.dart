@@ -14,6 +14,7 @@ _NotificationDto _$NotificationDtoFromJson(Map<String, dynamic> json) =>
       isRead: json['is_read'] as bool,
       createdAt: DateTime.parse(json['created_at'] as String),
       body: json['body'] as String?,
+      organizationId: json['organization_id'] as String?,
       payload: json['payload'] as Map<String, dynamic>?,
     );
 
@@ -25,6 +26,7 @@ Map<String, dynamic> _$NotificationDtoToJson(_NotificationDto instance) =>
       'is_read': instance.isRead,
       'created_at': instance.createdAt.toIso8601String(),
       'body': instance.body,
+      'organization_id': instance.organizationId,
       'payload': instance.payload,
     };
 

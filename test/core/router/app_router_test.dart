@@ -120,9 +120,11 @@ void main() {
 
   // checklist_notifications: тап по `checklist_reminder` в ленте (root-роут
   // `NotificationsPage`) пушит `ChecklistFillRoute` через
-  // `context.router.root` — без регистрации у root push молча не найдёт
-  // маршрут. Абсолютный путь (с `/`) бывает только у root-роутов; параметры
-  // пути совпадают с `@pathParam` у `ChecklistFillPage`.
+  // `context.router.root`. Без регистрации у root push не «молчит»: auto_route
+  // строит путь через buildPathTo и кладёт второй шелл `MainRouterRoute` с
+  // экраном во вкладке, где он зарегистрирован, вместо экрана поверх ленты.
+  // Абсолютный путь (с `/`) бывает только у root-роутов; параметры пути
+  // совпадают с `@pathParam` у `ChecklistFillPage`.
   test('ChecklistFillRoute зарегистрирован у root для уведомлений', () {
     final source = File('lib/core/router/app_router.dart').readAsStringSync();
     final pattern = RegExp(
@@ -135,6 +137,62 @@ void main() {
       reason:
           'У root должен быть AutoRoute(page: ChecklistFillRoute.page, path: '
           "'/checklist-fill/:shiftId/:instanceId').",
+    );
+  });
+
+  // penalty_notifications: тап по `penalty_changed` в ленте или по web push
+  // пушит `MyPenaltiesRoute` через `context.router.root`. Как и для
+  // `MyAdjustmentsRoute`: без регистрации у root auto_route через
+  // buildPathTo кладёт второй шелл `MainRouterRoute` с экраном во вкладке
+  // history (там маршрут зарегистрирован) вместо экрана поверх ленты.
+  // `orgId` — `@pathParam` у `MyPenaltiesPage`, берётся из пути.
+  test('MyPenaltiesRoute зарегистрирован у root для уведомлений', () {
+    final source = File('lib/core/router/app_router.dart').readAsStringSync();
+    final pattern = RegExp(
+      r'AutoRoute\(\s*page:\s*MyPenaltiesRoute\.page,\s*'
+      r"path:\s*'/my-penalties/:orgId',?\s*\)",
+    );
+    expect(
+      source.contains(pattern),
+      isTrue,
+      reason:
+          'У root должен быть AutoRoute(page: MyPenaltiesRoute.page, path: '
+          "'/my-penalties/:orgId').",
+    );
+
+    final page = File(
+      'lib/pages/my_penalties/view/my_penalties_page.dart',
+    ).readAsStringSync();
+    expect(
+      page.contains(RegExp(r'@pathParam\s+required\s+this\.orgId')),
+      isTrue,
+      reason: 'MyPenaltiesPage.orgId должен приходить из пути (:orgId)',
+    );
+  });
+
+  // penalty_notifications (ревью): «Мои штрафы»/«Мои начисления», открытые
+  // с root (лента, web push), пушат пикер «Свой период» через
+  // `context.router` — это root. Без регистрации пикера у root auto_route
+  // через buildPathTo кладёт второй шелл `MainRouterRoute` (URL
+  // `/history/date-range`): после «Применить» период до экрана не доходит,
+  // пользователь оказывается на главной второго шелла (проверено в web).
+  // Регистрация — модальная, как во вкладке history.
+  test('DateRangePickerRoute зарегистрирован у root модальным bottom '
+      'sheet', () {
+    final source = File('lib/core/router/app_router.dart').readAsStringSync();
+    final pattern = RegExp(
+      r'CustomRoute<DateRangePickerResult\?>\(\s*'
+      r"path:\s*'/date-range',\s*"
+      r'page:\s*DateRangePickerRoute\.page,\s*'
+      r'customRouteBuilder:\s*_modalBottomSheetBuilder,?\s*\)',
+    );
+    expect(
+      source.contains(pattern),
+      isTrue,
+      reason:
+          'У root должен быть CustomRoute<DateRangePickerResult?>(path: '
+          "'/date-range', page: DateRangePickerRoute.page, "
+          'customRouteBuilder: _modalBottomSheetBuilder).',
     );
   });
 
