@@ -13,6 +13,7 @@ abstract class NotificationDto with _$NotificationDto {
     required bool isRead,
     required DateTime createdAt,
     String? body,
+    String? organizationId,
     Map<String, dynamic>? payload,
   }) = _NotificationDto;
 

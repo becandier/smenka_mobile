@@ -13,6 +13,11 @@ part 'app_notification.freezed.dart';
 /// `test_title`/`due_at`). Разбирается точечно в момент перехода
 /// (см. `lib/shared/notifications/notification_navigation.dart`), не здесь —
 /// новые типы не должны требовать правки модели.
+///
+/// [organizationId] — организация-контекст события (`organization_id` в
+/// `NotificationOut` бэка); `null` у платформенных и персональных
+/// уведомлений. По нему, напр., `penalty_changed` открывает «Мои штрафы»
+/// нужной организации.
 @freezed
 abstract class AppNotification with _$AppNotification {
   const factory AppNotification({
@@ -22,6 +27,7 @@ abstract class AppNotification with _$AppNotification {
     required bool isRead,
     required DateTime createdAt,
     String? body,
+    String? organizationId,
     Map<String, dynamic>? payload,
   }) = _AppNotification;
 }
