@@ -35,6 +35,8 @@ Future<void> navigateForNotification(
       await _navigateToShift(context, shiftId);
     case MyAdjustmentsTarget():
       await _navigateToAdjustments(context);
+    case MyPenaltiesTarget(:final orgId):
+      unawaited(context.router.root.push(MyPenaltiesRoute(orgId: orgId)));
     case final ChecklistFillTarget target:
       await _navigateToChecklistFill(context, target);
     case null:

@@ -12,15 +12,29 @@ import 'package:smenka_mobile/pages/notifications/notification_target.dart';
 /// `null` от [resolveNotificationTarget] означает «перехода нет»: страница
 /// ленты в любом случае сначала отмечает уведомление прочитанным
 /// (`NotificationsPage` → `markRead`, затем `navigateForNotification`).
-AppNotification _notification(String type, Map<String, dynamic>? payload) =>
-    AppNotification(
-      id: 'n1',
-      type: type,
-      title: 'Заголовок',
-      isRead: false,
-      createdAt: DateTime.utc(2026, 12, 8, 9),
-      payload: payload,
-    );
+AppNotification _notification(
+  String type,
+  Map<String, dynamic>? payload, {
+  String? organizationId,
+}) => AppNotification(
+  id: 'n1',
+  type: type,
+  title: 'Заголовок',
+  isRead: false,
+  createdAt: DateTime.utc(2026, 12, 8, 9),
+  organizationId: organizationId,
+  payload: payload,
+);
+
+/// Payload по `backend.md` фичи `penalty_notifications`: организации в нём
+/// нет, она приходит в `organization_id` самого уведомления.
+Map<String, dynamic> _penaltyPayload(String action) => {
+  'penalty_id': 'penalty-1',
+  'action': action,
+  'amount_minor': 50000,
+  'currency': 'RUB',
+  'occurred_at': '2026-12-09T08:00:00+00:00',
+};
 
 /// Payload по `backend.md` фичи `checklist_notifications`.
 Map<String, dynamic> _checklistPayload({
@@ -113,6 +127,69 @@ void main() {
         );
       });
     }
+  });
+
+  group('penalty_changed', () {
+    for (final action in ['created', 'updated', 'deleted', 'restored']) {
+      test('$action с organization_id → «Мои штрафы» этой организации', () {
+        expect(
+          resolveNotificationTarget(
+            _notification(
+              'penalty_changed',
+              _penaltyPayload(action),
+              organizationId: 'org-1',
+            ),
+          ),
+          isA<MyPenaltiesTarget>().having((t) => t.orgId, 'orgId', 'org-1'),
+        );
+      });
+    }
+
+    test('payload не нужен для перехода: отсутствует или битый → всё равно '
+        '«Мои штрафы»', () {
+      for (final payload in <Map<String, dynamic>?>[
+        null,
+        {},
+        {'penalty_id': 1, 'action': 7},
+      ]) {
+        expect(
+          resolveNotificationTarget(
+            _notification('penalty_changed', payload, organizationId: 'org-2'),
+          ),
+          isA<MyPenaltiesTarget>().having((t) => t.orgId, 'orgId', 'org-2'),
+          reason: 'payload = $payload',
+        );
+      }
+    });
+
+    test('organization_id нет или пустой → без перехода, только отметка '
+        'прочитанным', () {
+      for (final organizationId in [null, '']) {
+        expect(
+          resolveNotificationTarget(
+            _notification(
+              'penalty_changed',
+              _penaltyPayload('created'),
+              organizationId: organizationId,
+            ),
+          ),
+          isNull,
+          reason: 'organization_id = $organizationId',
+        );
+      }
+    });
+
+    test('organization_id только в payload не используется', () {
+      expect(
+        resolveNotificationTarget(
+          _notification('penalty_changed', {
+            ..._penaltyPayload('created'),
+            'organization_id': 'org-1',
+          }),
+        ),
+        isNull,
+      );
+    });
   });
 
   // Руководителям: журнала чек-листов в мобилке нет — только отметка
@@ -291,6 +368,32 @@ void main() {
           'notification',
           notification,
         ),
+      );
+    });
+
+    test('penalty_changed с организацией → «Мои штрафы», без неё → '
+        'лента', () {
+      final withOrg = _notification(
+        'penalty_changed',
+        _penaltyPayload('created'),
+        organizationId: 'org-1',
+      );
+      final withoutOrg = _notification(
+        'penalty_changed',
+        _penaltyPayload('created'),
+      );
+
+      expect(
+        decidePushOpen(Task.success(withOrg)),
+        isA<PushOpenTarget>().having(
+          (d) => d.notification,
+          'notification',
+          withOrg,
+        ),
+      );
+      expect(
+        decidePushOpen(Task.success(withoutOrg)),
+        isA<PushOpenFeed>().having((d) => d.error, 'error', isNull),
       );
     });
 
