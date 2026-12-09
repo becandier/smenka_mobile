@@ -24,6 +24,7 @@ sealed class MainAppState with _$MainAppState {
     required DeepLinkService deepLinkService,
     required PendingInviteStorage pendingInviteStorage,
     required ShiftContextStorage shiftContextStorage,
+    required WebPushPlatformApi webPushPlatform,
   }) = MainAppStateSuccess;
   factory MainAppState.loading() = MainAppStateLoading;
   factory MainAppState.error({

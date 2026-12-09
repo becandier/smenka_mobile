@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:smenka_mobile/core/router/app_router.dart';
 import 'package:smenka_mobile/l10n/localization_extension.dart';
+import 'package:smenka_mobile/pages/notifications/notification_navigation.dart';
+import 'package:smenka_mobile/shared/push/_push.dart';
 import 'package:smenka_mobile/shared/pwa/_pwa.dart';
 
 @RoutePage()
@@ -27,15 +29,37 @@ class _MainRouterPageState extends State<MainRouterPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(context.read<PwaInstallCubit>().requestFirstRunPromo());
+      // Нажатие на push до входа или холодный старт по нему (web_push):
+      // запрос уже лежит в состоянии, слушатель ниже его не увидит.
+      _openPendingPush(context.read<PushCubit>().state.pendingOpen);
     });
+  }
+
+  /// Открывает уведомление, на push которого нажали (web_push). Шелл есть
+  /// только у авторизованного пользователя, поэтому нажатие до входа ждёт
+  /// здесь, а после входа ведёт туда же.
+  void _openPendingPush(PushOpenRequest? request) {
+    if (request == null || !mounted) return;
+    if (!context.read<PushCubit>().consumePendingOpen(request)) return;
+    unawaited(openNotificationFromPush(context, request.notificationId));
   }
 
   @override
   Widget build(BuildContext context) {
-    return BlocListener<PwaInstallCubit, PwaInstallState>(
-      listenWhen: (prev, curr) => !prev.promoRequested && curr.promoRequested,
-      listener: (context, state) =>
-          context.router.root.push(const PwaInstallRoute()),
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<PwaInstallCubit, PwaInstallState>(
+          listenWhen: (prev, curr) =>
+              !prev.promoRequested && curr.promoRequested,
+          listener: (context, state) =>
+              context.router.root.push(const PwaInstallRoute()),
+        ),
+        BlocListener<PushCubit, PushState>(
+          listenWhen: (prev, curr) =>
+              curr.pendingOpen != null && prev.pendingOpen != curr.pendingOpen,
+          listener: (context, state) => _openPendingPush(state.pendingOpen),
+        ),
+      ],
       child: AutoTabsRouter(
         homeIndex: 0,
         routes: const [

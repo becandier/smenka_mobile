@@ -43,6 +43,9 @@ class _SettingsSection extends StatelessWidget {
               ),
             ),
           ),
+          // web_push: сам скрывается вне web, без поддержки и при выключенном
+          // на сервере push.
+          const _PushToggleTile(),
           const SizedBox(height: 12),
           // Самопроверка геолокации (geo_troubleshooting): вход не только из
           // ошибки старта смены — сотрудник может проверить доступ заранее.

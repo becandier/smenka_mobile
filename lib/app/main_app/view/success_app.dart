@@ -20,6 +20,7 @@ class _SuccessApp extends StatefulWidget {
     required this.deepLinkService,
     required this.pendingInviteStorage,
     required this.shiftContextStorage,
+    required this.webPushPlatform,
   });
   final AppConfig appConfig;
   final SharedPreferences sharedPreferences;
@@ -40,6 +41,10 @@ class _SuccessApp extends StatefulWidget {
   final PendingInviteStorage pendingInviteStorage;
   final ShiftContextStorage shiftContextStorage;
 
+  /// Платформенный слой web push (web_push), общий с `AuthRepositoryImpl`;
+  /// живёт всё время приложения. На native — заглушка.
+  final WebPushPlatformApi webPushPlatform;
+
   @override
   State<_SuccessApp> createState() => _SuccessAppState();
 }
@@ -56,6 +61,7 @@ class _SuccessAppState extends State<_SuccessApp> {
   @override
   void initState() {
     super.initState();
+    widget.webPushPlatform.start();
     _deviceLocale = PlatformDispatcher.instance.locale;
     _router = AppRouter(authNotifier: widget.authNotifier);
     _deepLinkSubscription = widget.deepLinkService.inviteCodeStream.listen(
@@ -158,6 +164,12 @@ class _SuccessAppState extends State<_SuccessApp> {
             dataSource: NotificationDataSource(dio: widget.dio),
           ),
         ),
+        // Фиче-репозиторий web_push: принимает готовый Dio → создаётся лениво
+        // здесь (не в локаторе, см. конвенции DI).
+        RepositoryProvider<PushRepository>(
+          create: (_) =>
+              PushRepositoryImpl(dataSource: PushDataSource(dio: widget.dio)),
+        ),
         // Фиче-репозиторий employee_tests: принимает готовый Dio → создаётся
         // лениво здесь (не в локаторе, см. конвенции DI).
         RepositoryProvider<TestRepository>(
@@ -205,6 +217,10 @@ class _SuccessAppState extends State<_SuccessApp> {
             create: (context) => NotificationsCubit(
               repository: context.read<NotificationRepository>(),
               authNotifier: widget.authNotifier,
+              // Push при видимом окне (web_push) — счётчик сразу.
+              pushReceived: widget.webPushPlatform.events
+                  .where((event) => event is WebPushReceived)
+                  .map((_) {}),
             ),
           ),
           // Промо установки PWA (pwa_install_promo) — глобальный кубит: одно и
@@ -213,6 +229,20 @@ class _SuccessAppState extends State<_SuccessApp> {
           BlocProvider(
             create: (_) => PwaInstallCubit(
               storage: PwaPromoStorage(prefs: widget.sharedPreferences),
+            ),
+          ),
+          // Web push (web_push) — глобальный кубит: регистрация устройства
+          // после входа, плашка на главной и переключатель в профиле. Не
+          // ленивый: регистрация и сообщения service worker нужны с первого
+          // кадра, а не с первого экрана, который его прочитает. Вне web
+          // остаётся пустым.
+          BlocProvider(
+            lazy: false,
+            create: (context) => PushCubit(
+              repository: context.read<PushRepository>(),
+              storage: PushDeviceStorage(prefs: widget.sharedPreferences),
+              authRepository: widget.authRepository,
+              platform: widget.webPushPlatform,
             ),
           ),
         ],

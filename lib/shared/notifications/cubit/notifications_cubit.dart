@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:rxdart/rxdart.dart';
 import 'package:smenka_mobile/core/bloc/pagination_mixin.dart';
 import 'package:smenka_mobile/core/network/task.dart';
 import 'package:smenka_mobile/core/services/app_foreground.dart';
@@ -30,6 +31,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
     required NotificationRepository repository,
     required AuthStateNotifier authNotifier,
     AppForegroundSource? foreground,
+    Stream<void>? pushReceived,
     Duration pollInterval = defaultPollInterval,
   }) : _repository = repository,
        _authNotifier = authNotifier,
@@ -37,6 +39,11 @@ class NotificationsCubit extends Cubit<NotificationsState>
        _pollInterval = pollInterval,
        super(const NotificationsState()) {
     _foregroundSubscription = _foreground.changes.listen((_) => _syncPolling());
+    // Пачка push (несколько уведомлений разом) — один запрос, а не по
+    // запросу на каждый.
+    _pushSubscription = pushReceived
+        ?.debounceTime(pushDebounce)
+        .listen((_) => _onPushReceived());
     _authNotifier.addListener(_onAuthChanged);
     // Первый запрос счётчика — сразу (бейдж на всех табах). Полная лента
     // лениво грузится при открытии `NotificationsPage` (см. [openFeed]) —
@@ -47,12 +54,16 @@ class NotificationsCubit extends Cubit<NotificationsState>
   /// Период опроса счётчика (ТЗ `checklist_notifications`: раз в 60 с).
   static const defaultPollInterval = Duration(seconds: 60);
 
+  /// Окно склейки push, пришедших пачкой (`web_push`).
+  static const pushDebounce = Duration(milliseconds: 300);
+
   final NotificationRepository _repository;
   final AuthStateNotifier _authNotifier;
   final AppForegroundSource _foreground;
   final Duration _pollInterval;
 
   StreamSubscription<bool>? _foregroundSubscription;
+  StreamSubscription<void>? _pushSubscription;
   Timer? _pollTimer;
 
   /// Сколько экземпляров ленты сейчас открыто ([openFeed]/[closeFeed]).
@@ -107,6 +118,16 @@ class NotificationsCubit extends Cubit<NotificationsState>
     _syncPolling();
   }
 
+  /// Push пришёл, пока окно видно (`web_push`): Firebase SDK переслал его
+  /// приложению вместо показа. Счётчик и открытую ленту обновляем сразу, не
+  /// дожидаясь опроса. SDK рассылает push всем вкладкам, поэтому скрытые
+  /// пропускают его — как и опрос, они обновятся при возврате.
+  void _onPushReceived() {
+    if (isClosed || !_shouldPoll) return;
+    unawaited(loadUnreadCount());
+    if (_openFeeds > 0) unawaited(loadFeed());
+  }
+
   Future<void> loadUnreadCount() async {
     final session = _session;
     final epoch = _unreadEpoch;
@@ -148,12 +169,14 @@ class NotificationsCubit extends Cubit<NotificationsState>
 
   /// Помечает уведомление прочитанным (по тапу) и синхронно обновляет ленту
   /// + бейдж, если уведомление было непрочитанным.
-  Future<void> markRead(String notificationId) async {
+  ///
+  /// [isUnread] — статус от вызывающего, когда уведомления нет в
+  /// загруженной ленте (открытие по push, `web_push`): `true` уменьшит бейдж
+  /// после успеха. Если уведомление в ленте, статус берётся оттуда.
+  Future<void> markRead(String notificationId, {bool isUnread = false}) async {
     final current = state.feed.data.where((n) => n.id == notificationId);
-    final wasUnread = current.isNotEmpty && !current.first.isRead;
-    if (!wasUnread && current.isNotEmpty) {
-      return;
-    }
+    final wasUnread = current.isNotEmpty ? !current.first.isRead : isUnread;
+    if (current.isNotEmpty && !wasUnread) return;
 
     final session = _session;
     // До запроса: опрос, ушедший раньше, может вернуть уже уменьшенный
@@ -220,6 +243,7 @@ class NotificationsCubit extends Cubit<NotificationsState>
     // платформы не должна зависеть от того, когда досчитается cancel.
     _foreground.dispose();
     await _foregroundSubscription?.cancel();
+    await _pushSubscription?.cancel();
     return super.close();
   }
 }

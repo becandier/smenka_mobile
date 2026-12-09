@@ -50,6 +50,11 @@ test:
 	flutter test
 	@echo "$(GREEN)Tests complete!$(NC)"
 
+# Логика web/firebase-messaging-sw.js на Node-стенде (Node 18+). В check и CI
+# не входит: в образе CI нет Node.
+test-sw:
+	node --test test/web/firebase_messaging_sw.test.mjs
+
 test-coverage:
 	@echo "$(BLUE)Running tests with coverage...$(NC)"
 	flutter test --coverage

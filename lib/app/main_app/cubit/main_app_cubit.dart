@@ -15,6 +15,8 @@ import 'package:smenka_mobile/app/_app.dart';
 import 'package:smenka_mobile/app/main_app/locator/_locator.dart';
 import 'package:smenka_mobile/core/deep_link/deep_link_service.dart';
 import 'package:smenka_mobile/core/deep_link/pending_invite_storage.dart';
+import 'package:smenka_mobile/core/push/web_push_platform.dart';
+import 'package:smenka_mobile/core/push/web_push_platform_api.dart';
 import 'package:smenka_mobile/data/api/local/auth_token_storage.dart';
 import 'package:smenka_mobile/data/api/local/shift_context_storage.dart';
 import 'package:smenka_mobile/data/domain/auth/_auth.dart';
@@ -116,11 +118,17 @@ class MainAppCubit extends Cubit<MainAppState> {
       // Фаза 5: Репозитории (зависят от Dio)
       final dio = _serviceLocator.get<Dio>();
 
+      // Web push (web_push): один экземпляр на приложение — выход отписывает
+      // через него браузер, SuccessApp слушает его события.
+      final webPushPlatform = WebPushPlatform();
+      _serviceLocator.register<WebPushPlatformApi>(webPushPlatform);
+
       await _initService(
         AuthRepositoryInitializer(
           dio: dio,
           tokenStorage: authTokenStorage,
           authNotifier: authNotifier,
+          pushPlatform: webPushPlatform,
         ),
       );
       await _initService(UserRepositoryInitializer(dio: dio));
@@ -177,6 +185,7 @@ class MainAppCubit extends Cubit<MainAppState> {
           deepLinkService: _serviceLocator.get<DeepLinkService>(),
           pendingInviteStorage: _serviceLocator.get<PendingInviteStorage>(),
           shiftContextStorage: _serviceLocator.get<ShiftContextStorage>(),
+          webPushPlatform: _serviceLocator.get<WebPushPlatformApi>(),
         ),
       );
     } catch (e, stackTrace) {

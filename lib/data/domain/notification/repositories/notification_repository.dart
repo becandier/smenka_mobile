@@ -10,6 +10,10 @@ abstract class NotificationRepository {
     bool? unread,
   });
 
+  /// Одно своё уведомление по id (открытие по нажатию на push). Чужое или
+  /// несуществующее — `404 NOTIFICATION_NOT_FOUND`.
+  Future<Task<AppNotification>> getNotification(String notificationId);
+
   /// Счётчик непрочитанных — для бейджа колокольчика.
   Future<Task<int>> getUnreadCount();
 
