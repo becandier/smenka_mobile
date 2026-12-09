@@ -95,6 +95,17 @@ class AppRouter extends RootStackRouter {
     AutoRoute(page: ShiftDetailRoute.page, path: '/shift-detail'),
     AutoRoute(page: MyAdjustmentsRoute.page, path: '/my-adjustments/:orgId'),
     AutoRoute(page: MyPenaltiesRoute.page, path: '/my-penalties/:orgId'),
+    // «Свой период» на экранах-дублях выше (`MyPenaltiesRoute`,
+    // `MyAdjustmentsRoute`): страница пушит пикер через `context.router`, а
+    // с root это root. Без регистрации здесь auto_route строит путь через
+    // buildPathTo и кладёт второй шелл `MainRouterRoute` с пикером во
+    // вкладке history: пикера не видно, Future не завершается. Путь
+    // отличается от табовых (`history/date-range`, `<org-base>/date-range`).
+    CustomRoute<DateRangePickerResult?>(
+      path: '/date-range',
+      page: DateRangePickerRoute.page,
+      customRouteBuilder: _modalBottomSheetBuilder,
+    ),
     // Заполнение чек-листа из уведомления `checklist_reminder`
     // (checklist_notifications). Путь отличается от табового
     // `shifts/:shiftId/checklists/:instanceId`: таб «Смена» смонтирован на
